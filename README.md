@@ -9,7 +9,7 @@
 | **Zero Ads & Trackers by Default** | Brave's **`adblock-rust`** (`adblock 0.13`) wired directly into `ICoreWebView2::add_WebResourceRequested` before network fetch + cosmetic CSS element hiding + per-host Shields toggle (`Shield: N` pill). |
 | **Privacy & HTTPS-Only** | Automatic `http://` to `https://` upgrades, tracking query-parameter stripping (`utm_*`, `fbclid`, `gclid`, etc.), `GlobalPrivacyControl` + `sendBeacon` tracker shim, and **0 telemetry**. |
 | **Multi-Account Containers** | Isolated `Personal`, `Work`, `Shopping`, and ephemeral `Private` containers—each backed by its own isolated `CoreWebView2Environment` profile directory (`Private` cleans up on exit). |
-| **Vertical Tabs & Hibernation** | Native dark-mode Win32 vertical tab sidebar (`Ctrl+B`), pinned tab protection, right-click context menu, and automatic idle tab hibernation (`ICoreWebView2Controller::Close()` + `SetProcessWorkingSetSizeEx`). |
+| **Chrome-Like Modern UI** | Native Win32 + Direct2D frameless top horizontal tab strip, crisp `#FFFFFF` toolbar, soft pill Omnibox, Light default (Dark option in Settings), and optional vertical tabs sidebar (`Ctrl+B`). |
 | **Windows 10/11 OS Hardening** | Native `JobGuard` (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), Windows EcoQoS (`PROCESS_POWER_THROTTLING_EXECUTION_SPEED`), Per-Monitor V2 DPI manifest, and DWM dark title bar. |
 | **Zero-Network Built-In Pages** | `qwikr://newtab`, `qwikr://shields`, and `qwikr://settings` (interactive local search engine selector: DuckDuckGo, Brave Search, Startpage, Google) + local bookmarks & session restore. |
 

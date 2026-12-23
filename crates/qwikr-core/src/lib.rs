@@ -91,12 +91,23 @@ pub struct Bookmark {
     pub url: String,
 }
 
+/// UI theme preference (defaults to Chrome-inspired Light mode).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ThemeMode {
+    #[default]
+    Light,
+    Dark,
+}
+
 /// User-configurable Qwikr browser settings persisted locally.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QwikrSettings {
+    #[serde(default)]
+    pub theme: ThemeMode,
     pub search_engine: SearchEngine,
     pub privacy: PrivacyConfig,
     pub hibernate_after_secs: u64,
+    #[serde(default)]
     pub show_vertical_sidebar: bool,
     pub restore_last_session: bool,
 }
@@ -104,10 +115,11 @@ pub struct QwikrSettings {
 impl Default for QwikrSettings {
     fn default() -> Self {
         Self {
+            theme: ThemeMode::Light,
             search_engine: SearchEngine::DuckDuckGo,
             privacy: PrivacyConfig::strict(),
             hibernate_after_secs: 300,
-            show_vertical_sidebar: true,
+            show_vertical_sidebar: false,
             restore_last_session: true,
         }
     }
@@ -546,7 +558,7 @@ impl QwikrRuntime {
         }
     }
 
-    /// Handles internal `qwikr://set-search?engine=...` action links from `qwikr://settings`.
+    /// Handles internal `qwikr://set-search?engine=...` and `qwikr://set-theme?mode=...` links.
     pub fn handle_internal_action(&mut self, url: &str) -> bool {
         if let Some(engine_name) = url.strip_prefix("qwikr://set-search?engine=") {
             let engine = match engine_name.trim_end_matches('/') {
@@ -557,6 +569,16 @@ impl QwikrRuntime {
                 _ => return false,
             };
             self.settings.search_engine = engine;
+            self.store.save_settings(&self.settings);
+            return true;
+        }
+        if let Some(mode_name) = url.strip_prefix("qwikr://set-theme?mode=") {
+            let mode = match mode_name.trim_end_matches('/') {
+                "light" => ThemeMode::Light,
+                "dark" => ThemeMode::Dark,
+                _ => return false,
+            };
+            self.settings.theme = mode;
             self.store.save_settings(&self.settings);
             return true;
         }
@@ -574,28 +596,107 @@ impl QwikrRuntime {
     }
 
     fn render_newtab_html(&self) -> String {
-        let bookmarks_html = if self.bookmarks.is_empty() {
-            String::from("<span class='empty'>Press <b>Ctrl+D</b> on any page to pin a bookmark here.</span>")
+        let dark = self.settings.theme == ThemeMode::Dark;
+        let (
+            scheme,
+            bg,
+            text,
+            muted,
+            input_bg,
+            input_border,
+            input_shadow,
+            circle_bg,
+            tile_hover,
+            pill_bg,
+            pill_border,
+            accent,
+        ) = if dark {
+            (
+                "dark",
+                "#202124",
+                "#e8eaed",
+                "#9aa0a6",
+                "#303134",
+                "#5f6368",
+                "0 1px 6px rgba(0,0,0,.35)",
+                "#303134",
+                "#292a2d",
+                "#292a2d",
+                "#3c4043",
+                "#8ab4f8",
+            )
         } else {
-            self.bookmarks
-                .iter()
-                .map(|b| {
-                    let initial = b
-                        .title
-                        .chars()
-                        .next()
-                        .unwrap_or('Q')
-                        .to_ascii_uppercase();
-                    format!(
-                        "<a class='tile' href='{}'><div class='ico'>{}</div><div class='tname'>{}</div></a>",
-                        html_escape(&b.url),
-                        initial,
-                        html_escape(&b.title)
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("")
+            (
+                "light",
+                "#ffffff",
+                "#202124",
+                "#5f6368",
+                "#ffffff",
+                "#dfe1e5",
+                "0 1px 6px rgba(32,33,36,.16)",
+                "#f1f3f4",
+                "#f1f3f4",
+                "#f8f9fa",
+                "#e8eaed",
+                "#1a73e8",
+            )
         };
+
+        let mut tiles = vec![
+            (
+                "https://duckduckgo.com",
+                "DuckDuckGo",
+                "D",
+                "#de5833",
+                circle_bg,
+            ),
+            ("https://github.com", "GitHub", "G", text, circle_bg),
+            (
+                "https://www.wikipedia.org",
+                "Wikipedia",
+                "W",
+                text,
+                circle_bg,
+            ),
+            ("https://docs.rs", "Docs.rs", "R", accent, circle_bg),
+            (
+                "https://news.ycombinator.com",
+                "Hacker News",
+                "Y",
+                "#ea580c",
+                circle_bg,
+            ),
+            ("qwikr://shields", "Shields", "S", "#137333", circle_bg),
+            ("qwikr://settings", "Settings", "⚙", accent, circle_bg),
+        ];
+
+        for b in &self.bookmarks {
+            let initial = b
+                .title
+                .chars()
+                .next()
+                .unwrap_or('B')
+                .to_ascii_uppercase()
+                .to_string();
+            let leaked_label: &'static str = Box::leak(b.title.clone().into_boxed_str());
+            let leaked_url: &'static str = Box::leak(b.url.clone().into_boxed_str());
+            let leaked_init: &'static str = Box::leak(initial.into_boxed_str());
+            tiles.push((leaked_url, leaked_label, leaked_init, accent, circle_bg));
+        }
+
+        let tiles_html = tiles
+            .into_iter()
+            .take(10)
+            .map(|(href, label, ch, fg, bg_c)| {
+                format!(
+                    "<a class='sc' href='{}'><div class='circle' style='background:{bg_c};color:{fg}'>{}</div><div class='lbl'>{}</div></a>",
+                    html_escape(href),
+                    html_escape(ch),
+                    html_escape(label)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("");
 
         let search_action = self.settings.search_engine.search_url("");
         let (base_action, _) = search_action
@@ -607,108 +708,90 @@ impl QwikrRuntime {
         };
 
         format!(
-            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Qwikr New Tab</title>
+            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>New Tab</title>
 <style>
-:root{{color-scheme:dark}}
+:root{{color-scheme:{scheme}}}
 *{{box-sizing:border-box}}
 body{{
-  margin:0;min-height:100vh;color:#e5e7eb;font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif;
-  background:radial-gradient(900px 420px at 50% -10%,rgba(56,189,248,.16),transparent 65%),
-             radial-gradient(700px 380px at 80% 10%,rgba(168,85,247,.10),transparent 60%),#090b10;
-  display:flex;flex-direction:column;align-items:center;justify-content:center;padding:36px 20px;
+  margin:0;min-height:100vh;background:{bg};color:{text};
+  font-family:"Segoe UI",system-ui,-apple-system,sans-serif;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px 20px;
 }}
-.wrap{{max-width:780px;width:100%;display:flex;flex-direction:column;align-items:center}}
-.brand{{display:flex;align-items:center;gap:12px;margin-bottom:8px}}
-.logo{{
-  width:38px;height:38px;border-radius:11px;display:grid;place-items:center;font-weight:800;font-size:19px;
-  background:linear-gradient(135deg,#38bdf8,#818cf8);color:#090b10;box-shadow:0 8px 24px rgba(56,189,248,.28)
-}}
-h1{{margin:0;font-size:32px;font-weight:700;letter-spacing:-0.02em;color:#f9fafb}}
-.sub{{margin:0 0 26px;color:#94a3b8;font-size:13.5px}}
+.wrap{{max-width:620px;width:100%;display:flex;flex-direction:column;align-items:center}}
+.wordmark{{font-size:48px;font-weight:700;letter-spacing:-0.03em;margin:0 0 26px;color:{text};user-select:none}}
+.wordmark span{{color:{accent}}}
 .searchbar{{
-  width:100%;max-width:620px;display:flex;align-items:center;gap:10px;
-  background:rgba(22,26,37,.88);border:1px solid #262e42;border-radius:999px;padding:7px 8px 7px 18px;
-  box-shadow:0 12px 32px rgba(0,0,0,.45);transition:border-color .15s,box-shadow .15s;margin-bottom:28px
+  width:100%;max-width:560px;height:46px;display:flex;align-items:center;gap:12px;
+  background:{input_bg};border:1px solid {input_border};border-radius:24px;padding:0 18px;
+  box-shadow:{input_shadow};margin-bottom:28px
 }}
-.searchbar:focus-within{{border-color:#38bdf8;box-shadow:0 0 0 3px rgba(56,189,248,.16),0 14px 36px rgba(0,0,0,.55)}}
+.searchbar:hover,.searchbar:focus-within{{box-shadow:0 2px 10px rgba(32,33,36,.22)}}
+.mag{{color:{muted};font-size:16px;user-select:none}}
 .searchbar input{{
-  flex:1;background:transparent;border:none;outline:none;color:#f8fafc;font-size:15px;font-family:inherit
+  flex:1;background:transparent;border:none;outline:none;color:{text};font-size:15px;font-family:inherit
 }}
-.searchbar input::placeholder{{color:#64748b}}
-.searchbar button{{
-  border:none;border-radius:999px;padding:9px 18px;background:#38bdf8;color:#08101a;
-  font-weight:600;font-size:13px;cursor:pointer
+.searchbar input::placeholder{{color:{muted}}}
+.grid{{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;max-width:560px;margin-bottom:28px}}
+.sc{{
+  width:104px;padding:12px 6px;border-radius:10px;text-decoration:none;color:{text};
+  display:flex;flex-direction:column;align-items:center;gap:10px;transition:background .12s
 }}
-.searchbar button:hover{{background:#7dd3fc}}
-.sec-title{{width:100%;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:#64748b;margin:0 0 10px}}
-.grid{{width:100%;display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-bottom:24px}}
-.tile{{
-  display:flex;align-items:center;gap:10px;padding:11px 12px;border-radius:12px;text-decoration:none;
-  background:rgba(20,24,35,.82);border:1px solid #202636;color:#e2e8f0;transition:transform .12s,border-color .12s,background .12s
+.sc:hover{{background:{tile_hover}}}
+.circle{{
+  width:48px;height:48px;border-radius:50%;display:grid;place-items:center;font-weight:600;font-size:18px
 }}
-.tile:hover{{transform:translateY(-1px);border-color:#38bdf8;background:#1a2030}}
-.ico{{
-  width:28px;height:28px;border-radius:8px;display:grid;place-items:center;font-weight:700;font-size:13px;
-  background:rgba(56,189,248,.14);color:#38bdf8;flex-shrink:0
+.lbl{{font-size:12.5px;text-align:center;max-width:92px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+.pill{{
+  padding:7px 14px;border-radius:999px;background:{pill_bg};border:1px solid {pill_border};
+  font-size:12px;color:{muted};display:flex;gap:8px;align-items:center
 }}
-.tname{{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
-.pillrow{{
-  display:flex;flex-wrap:wrap;gap:10px;justify-content:center;padding:10px 16px;border-radius:999px;
-  background:rgba(17,21,31,.8);border:1px solid #1e2433;font-size:12.5px;color:#94a3b8
-}}
-.pillrow b{{color:#e2e8f0}}.dot{{color:#22c55e}}
-.empty{{grid-column:1 / -1;color:#64748b;font-size:13px}}
+.dot{{color:#188038}}
 </style></head><body><div class="wrap">
-<div class="brand"><div class="logo">Q</div><h1>Qwikr</h1></div>
-<p class="sub">Zero-Telemetry Windows Browser &bull; Private by Default</p>
+<div class="wordmark">Qwik<span>r</span></div>
 <form class="searchbar" action="{}" method="get">
-  <input type="text" name="{}" placeholder="Search privately with {} or type a URL..." autofocus autocomplete="off">
-  <button type="submit">Search</button>
+  <span class="mag">&#128269;</span>
+  <input type="text" name="{}" placeholder="Search {} or type a URL" autofocus autocomplete="off">
 </form>
-<div class="sec-title">Quick Access</div>
-<div class="grid">
-  <a class="tile" href="https://duckduckgo.com"><div class="ico">D</div><div class="tname">DuckDuckGo</div></a>
-  <a class="tile" href="https://github.com"><div class="ico">G</div><div class="tname">GitHub</div></a>
-  <a class="tile" href="https://www.wikipedia.org"><div class="ico">W</div><div class="tname">Wikipedia</div></a>
-  <a class="tile" href="https://docs.rs"><div class="ico">R</div><div class="tname">Docs.rs</div></a>
-  <a class="tile" href="https://news.ycombinator.com"><div class="ico">Y</div><div class="tname">Hacker News</div></a>
-  <a class="tile" href="qwikr://shields"><div class="ico" style="color:#22c55e;background:rgba(34,197,94,.14)">S</div><div class="tname">Shields</div></a>
-  <a class="tile" href="qwikr://settings"><div class="ico" style="color:#a855f7;background:rgba(168,85,247,.14)">*</div><div class="tname">Settings</div></a>
-</div>
-<div class="sec-title">Bookmarks</div>
-<div class="grid">{}</div>
-<div class="pillrow">
-  <span><span class="dot">&#9679;</span> Shields Active</span><span>&bull;</span>
-  <span><b>{}</b> Trackers Blocked</span><span>&bull;</span>
-  <span><b>{}</b> Filter Rules</span><span>&bull;</span>
-  <span><b>0</b> Telemetry</span>
+<div class="grid">{tiles_html}</div>
+<div class="pill">
+  <span class="dot">&#9679;</span>
+  <span>Shields Active &bull; {} blocked &bull; {} rules &bull; 0 telemetry</span>
 </div>
 </div></body></html>"#,
             html_escape(base_action),
             param_name,
             self.settings.search_engine.label(),
-            bookmarks_html,
             self.adblock.blocked_count(),
             self.adblock.rule_line_count(),
         )
     }
 
     fn render_shields_html(&self) -> String {
+        let dark = self.settings.theme == ThemeMode::Dark;
+        let (bg, card, border, text, muted, code_bg) = if dark {
+            (
+                "#202124", "#292a2d", "#3c4043", "#e8eaed", "#9aa0a6", "#303134",
+            )
+        } else {
+            (
+                "#f8f9fa", "#ffffff", "#dadce0", "#202124", "#5f6368", "#f1f3f4",
+            )
+        };
         format!(
             r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Qwikr Shields</title>
-<style>body{{margin:0;padding:36px;background:#0f1117;color:#e5e7eb;font-family:"Segoe UI",system-ui,sans-serif}}
-.box{{max-width:680px;margin:0 auto;background:#161922;border:1px solid #262b38;border-radius:14px;padding:24px}}
-li{{margin:8px 0;color:#cbd5e1}}</style></head><body><div class="box">
-<h2>Qwikr Shields & Privacy Status</h2>
+<style>body{{margin:0;padding:36px;background:{bg};color:{text};font-family:"Segoe UI",system-ui,sans-serif}}
+.box{{max-width:660px;margin:0 auto;background:{card};border:1px solid {border};border-radius:12px;padding:24px}}
+li{{margin:9px 0}}code{{background:{code_bg};padding:2px 6px;border-radius:4px}}</style></head><body><div class="box">
+<h2>Qwikr Shields &amp; Privacy</h2>
 <ul>
 <li><strong>adblock-rust Engine:</strong> Active ({} filter lines, {} custom files)</li>
 <li><strong>Requests Blocked:</strong> {} | <strong>Allowed:</strong> {}</li>
 <li><strong>HTTPS-Only Upgrades:</strong> {}</li>
 <li><strong>Tracking Parameter Stripping:</strong> {}</li>
 <li><strong>Global Privacy Control (GPC):</strong> {}</li>
-<li><strong>Telemetry & Crash Uploads:</strong> Disabled</li>
+<li><strong>Telemetry &amp; Crash Uploads:</strong> Disabled</li>
 </ul>
-<p style="color:#9ca3af;font-size:13px">Drop any EasyList/EasyPrivacy <code>.txt</code> files into <code>{}</code> to load custom filter lists automatically.</p>
+<p style="color:{muted};font-size:13px">Drop EasyList/EasyPrivacy <code>.txt</code> files into <code>{}</code> to load custom lists.</p>
 </div></body></html>"#,
             self.adblock.rule_line_count(),
             self.adblock.custom_list_count(),
@@ -722,25 +805,48 @@ li{{margin:8px 0;color:#cbd5e1}}</style></head><body><div class="box">
     }
 
     fn render_settings_html(&self) -> String {
+        let dark = self.settings.theme == ThemeMode::Dark;
+        let (bg, card, border, text, btn_bg, accent, code_bg) = if dark {
+            (
+                "#202124", "#292a2d", "#3c4043", "#e8eaed", "#303134", "#8ab4f8", "#303134",
+            )
+        } else {
+            (
+                "#f8f9fa", "#ffffff", "#dadce0", "#202124", "#f1f3f4", "#1a73e8", "#f1f3f4",
+            )
+        };
+
         let engine_btn = |key: &str, eng: SearchEngine| {
             let active = if self.settings.search_engine == eng {
-                "border-color:#38bdf8;color:#38bdf8"
+                format!("border-color:{accent};color:{accent};font-weight:600")
             } else {
-                "border-color:#2e3445;color:#e5e7eb"
+                format!("border-color:{border};color:{text}")
             };
             format!(
                 "<a class='btn' style='{active}' href='qwikr://set-search?engine={key}'>{}</a>",
                 eng.label()
             )
         };
+        let theme_btn = |key: &str, label: &str, mode: ThemeMode| {
+            let active = if self.settings.theme == mode {
+                format!("border-color:{accent};color:{accent};font-weight:600")
+            } else {
+                format!("border-color:{border};color:{text}")
+            };
+            format!(
+                "<a class='btn' style='{active}' href='qwikr://set-theme?mode={key}'>{label}</a>"
+            )
+        };
         format!(
-            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Qwikr Settings</title>
-<style>body{{margin:0;padding:36px;background:#0f1117;color:#e5e7eb;font-family:"Segoe UI",system-ui,sans-serif}}
-.box{{max-width:680px;margin:0 auto;background:#161922;border:1px solid #262b38;border-radius:14px;padding:24px}}
+            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Settings</title>
+<style>body{{margin:0;padding:36px;background:{bg};color:{text};font-family:"Segoe UI",system-ui,sans-serif}}
+.box{{max-width:660px;margin:0 auto;background:{card};border:1px solid {border};border-radius:12px;padding:24px}}
 .row{{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 18px}}
-.btn{{padding:8px 14px;border-radius:8px;background:#1f2430;border:1px solid #2e3445;text-decoration:none;font-size:13px}}
-code{{background:#232836;padding:2px 6px;border-radius:4px}}</style></head><body><div class="box">
-<h2>Qwikr Local Settings</h2>
+.btn{{padding:8px 14px;border-radius:8px;background:{btn_bg};border:1px solid {border};text-decoration:none;font-size:13px}}
+code{{background:{code_bg};padding:2px 6px;border-radius:4px}}</style></head><body><div class="box">
+<h2>Qwikr Settings</h2>
+<p><strong>Appearance:</strong></p>
+<div class="row">{}{}</div>
 <p><strong>Search Engine:</strong> {}</p>
 <div class="row">{}{}{}{}</div>
 <p><strong>Tab Hibernation Threshold:</strong> {} seconds</p>
@@ -748,6 +854,8 @@ code{{background:#232836;padding:2px 6px;border-radius:4px}}</style></head><body
 <p><strong>Windows EcoQoS Background Throttling:</strong> {}</p>
 <p><strong>Local Data Directory:</strong> <code>{}</code></p>
 </div></body></html>"#,
+            theme_btn("light", "Light (Chrome Style)", ThemeMode::Light),
+            theme_btn("dark", "Dark", ThemeMode::Dark),
             self.settings.search_engine.label(),
             engine_btn("duckduckgo", SearchEngine::DuckDuckGo),
             engine_btn("brave", SearchEngine::BraveSearch),

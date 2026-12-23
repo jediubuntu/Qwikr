@@ -187,11 +187,11 @@ mod win32 {
         }
     }
 
-    /// Enables dark mode, rounded Windows 11 corners, subtle dark border, and 1px shadow frame.
-    pub fn apply_dark_title_bar(hwnd: HWND) {
-        let dark: i32 = 1;
+    /// Configures Windows 11 rounded corners, border tint, and 1px shadow frame for Light or Dark mode.
+    pub fn apply_window_chrome(hwnd: HWND, dark: bool) {
+        let dark_flag: i32 = if dark { 1 } else { 0 };
         let round: i32 = DWMWCP_ROUND.0;
-        let border_color: u32 = 0x003B_2C27; // #272C3B
+        let border_color: u32 = if dark { 0x003B_2C27 } else { 0x00DF_D7D2 };
         let margins = MARGINS {
             cxLeftWidth: 0,
             cxRightWidth: 0,
@@ -203,7 +203,7 @@ mod win32 {
             let _ = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_USE_IMMERSIVE_DARK_MODE,
-                (&raw const dark).cast::<c_void>(),
+                (&raw const dark_flag).cast::<c_void>(),
                 size_of::<i32>() as u32,
             );
             let _ = DwmSetWindowAttribute(
@@ -220,6 +220,11 @@ mod win32 {
             );
             let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
         }
+    }
+
+    /// Enables dark mode, rounded Windows 11 corners, subtle dark border, and 1px shadow frame.
+    pub fn apply_dark_title_bar(hwnd: HWND) {
+        apply_window_chrome(hwnd, true);
     }
 
     /// Toggles Windows 10/11 EcoQoS (`PROCESS_POWER_THROTTLING_EXECUTION_SPEED`) for a PID.
@@ -305,7 +310,8 @@ mod win32 {
 
 #[cfg(windows)]
 pub use win32::{
-    apply_dark_title_bar, enable_per_monitor_dpi, set_process_eco_qos, trim_working_set, JobGuard,
+    apply_dark_title_bar, apply_window_chrome, enable_per_monitor_dpi, set_process_eco_qos,
+    trim_working_set, JobGuard,
 };
 
 #[cfg(test)]

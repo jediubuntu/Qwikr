@@ -474,6 +474,7 @@ impl WebViewHost {
 
         // 2. NavigationStarting: qwikr:// internal pages + HTTPS-Only / tracking-param stripping.
         let rt_nav = runtime_rc.clone();
+        let ui_nav = on_ui_sync.clone();
         let nav_start_handler =
             NavigationStartingEventHandler::create(Box::new(move |sender_opt, args_opt| {
                 let (Some(webview), Some(args)) = (sender_opt, args_opt) else {
@@ -495,6 +496,7 @@ impl WebViewHost {
                                 let wide = HSTRING::from(html);
                                 let _ = webview.NavigateToString(&wide);
                             }
+                            ui_nav();
                             return Ok(());
                         }
                         if let Some(html) = rt_nav.borrow().render_internal_page(&uri) {
