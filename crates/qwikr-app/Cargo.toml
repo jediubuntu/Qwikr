@@ -1,0 +1,19 @@
+[package]
+name = "qwikr-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Qwikr browser binary entrypoint for Windows 10 and Windows 11."
+
+[[bin]]
+name = "qwikr"
+path = "src/main.rs"
+
+[dependencies]
+qwikr-adblock = { path = "../qwikr-adblock" }
+qwikr-core = { path = "../qwikr-core" }
+qwikr-privacy = { path = "../qwikr-privacy" }
+qwikr-windows = { path = "../qwikr-windows" }
+
+[lints]
+workspace = true

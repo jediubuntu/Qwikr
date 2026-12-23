@@ -1,0 +1,9 @@
+[package]
+name = "qwikr-privacy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Privacy enforcement primitives: HTTPS-Only upgrades, query tracking stripping, and container storage partitioning."
+
+[lints]
+workspace = true

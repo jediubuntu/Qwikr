@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/qwikr-core",
+    "crates/qwikr-adblock",
+    "crates/qwikr-privacy",
+    "crates/qwikr-windows",
+    "crates/qwikr-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MPL-2.0"
+repository = "https://github.com/jediubuntu/Qwikr"
+authors = ["jediubuntu"]
+description = "Qwikr: A fast, private, ad-free, lightweight Rust web browser built specifically for Windows 10 and Windows 11."
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+all = "warn"

@@ -1,0 +1,9 @@
+[package]
+name = "qwikr-adblock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native network and pattern ad/tracker blocking engine for Qwikr."
+
+[lints]
+workspace = true
