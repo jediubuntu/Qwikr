@@ -35,6 +35,7 @@ use windows::Win32::Graphics::Gdi::InvalidateRect;
 /// Callback invoked whenever WebView2 state changes (title, URL, blocked count, new tab).
 pub type UiSyncCallback = Rc<dyn Fn()>;
 pub type NewTabCallback = Rc<dyn Fn(String)>;
+pub type UpdateFiltersCallback = Rc<dyn Fn()>;
 
 struct LiveWebView {
     controller: ICoreWebView2Controller,
@@ -54,6 +55,7 @@ pub struct WebViewHost {
     content_bounds: RECT,
     on_ui_sync: UiSyncCallback,
     on_new_tab: NewTabCallback,
+    on_update_filters: UpdateFiltersCallback,
 }
 
 impl WebViewHost {
@@ -62,6 +64,7 @@ impl WebViewHost {
         runtime: Rc<RefCell<QwikrRuntime>>,
         on_ui_sync: UiSyncCallback,
         on_new_tab: NewTabCallback,
+        on_update_filters: UpdateFiltersCallback,
     ) -> Rc<RefCell<Self>> {
         let job_guard = JobGuard::new_kill_on_close();
         Rc::new(RefCell::new(Self {
@@ -76,6 +79,7 @@ impl WebViewHost {
             content_bounds: RECT::default(),
             on_ui_sync,
             on_new_tab,
+            on_update_filters,
         }))
     }
 
@@ -365,7 +369,7 @@ impl WebViewHost {
         tab_id: u64,
         container_id: u32,
     ) {
-        let (runtime_rc, on_ui_sync, on_new_tab, hwnd) = {
+        let (runtime_rc, on_ui_sync, on_new_tab, on_update_filters, hwnd) = {
             let h = host.borrow();
             if let Some(job) = &h.job_guard {
                 let mut pid: u32 = 0;
@@ -383,6 +387,7 @@ impl WebViewHost {
                 h.runtime.clone(),
                 h.on_ui_sync.clone(),
                 h.on_new_tab.clone(),
+                h.on_update_filters.clone(),
                 h.hwnd,
             )
         };
@@ -488,6 +493,11 @@ impl WebViewHost {
                     let uri = take_pwstr(uri_raw);
 
                     if uri.starts_with("qwikr://") {
+                        if uri.trim_end_matches('/') == "qwikr://update-filters" {
+                            let _ = args.SetCancel(true);
+                            on_update_filters();
+                            return Ok(());
+                        }
                         if rt_nav.borrow_mut().handle_internal_action(&uri) {
                             let _ = args.SetCancel(true);
                             if let Some(html) =

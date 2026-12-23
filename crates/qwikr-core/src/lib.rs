@@ -768,20 +768,23 @@ body{{
 
     fn render_shields_html(&self) -> String {
         let dark = self.settings.theme == ThemeMode::Dark;
-        let (bg, card, border, text, muted, code_bg) = if dark {
+        let (bg, card, border, text, muted, code_bg, btn_bg, accent) = if dark {
             (
-                "#202124", "#292a2d", "#3c4043", "#e8eaed", "#9aa0a6", "#303134",
+                "#202124", "#292a2d", "#3c4043", "#e8eaed", "#9aa0a6", "#303134", "#303134",
+                "#8ab4f8",
             )
         } else {
             (
-                "#f8f9fa", "#ffffff", "#dadce0", "#202124", "#5f6368", "#f1f3f4",
+                "#f8f9fa", "#ffffff", "#dadce0", "#202124", "#5f6368", "#f1f3f4", "#e8f0fe",
+                "#1a73e8",
             )
         };
         format!(
             r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Qwikr Shields</title>
 <style>body{{margin:0;padding:36px;background:{bg};color:{text};font-family:"Segoe UI",system-ui,sans-serif}}
 .box{{max-width:660px;margin:0 auto;background:{card};border:1px solid {border};border-radius:12px;padding:24px}}
-li{{margin:9px 0}}code{{background:{code_bg};padding:2px 6px;border-radius:4px}}</style></head><body><div class="box">
+li{{margin:9px 0}}code{{background:{code_bg};padding:2px 6px;border-radius:4px}}
+.btn{{display:inline-block;margin-top:12px;padding:9px 16px;border-radius:8px;background:{btn_bg};color:{accent};border:1px solid {border};text-decoration:none;font-size:13px;font-weight:600}}</style></head><body><div class="box">
 <h2>Qwikr Shields &amp; Privacy</h2>
 <ul>
 <li><strong>adblock-rust Engine:</strong> Active ({} filter lines, {} custom files)</li>
@@ -791,7 +794,8 @@ li{{margin:9px 0}}code{{background:{code_bg};padding:2px 6px;border-radius:4px}}
 <li><strong>Global Privacy Control (GPC):</strong> {}</li>
 <li><strong>Telemetry &amp; Crash Uploads:</strong> Disabled</li>
 </ul>
-<p style="color:{muted};font-size:13px">Drop EasyList/EasyPrivacy <code>.txt</code> files into <code>{}</code> to load custom lists.</p>
+<a class="btn" href="qwikr://update-filters">Download / Update EasyList &amp; EasyPrivacy</a>
+<p style="color:{muted};font-size:13px;margin-top:14px">Drop custom EasyList/EasyPrivacy <code>.txt</code> files into <code>{}</code> to load them automatically.</p>
 </div></body></html>"#,
             self.adblock.rule_line_count(),
             self.adblock.custom_list_count(),

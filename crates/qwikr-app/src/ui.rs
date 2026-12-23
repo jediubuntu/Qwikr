@@ -56,10 +56,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE,
     SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, TPM_RETURNCMD, TPM_RIGHTBUTTON,
     WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_CREATE, WM_CTLCOLOREDIT, WM_DESTROY,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_NCCALCSIZE,
-    WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETFOCUS, WM_SETFONT, WM_SIZE, WM_SYSKEYDOWN,
-    WM_TIMER, WNDCLASSW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW,
-    WS_VISIBLE,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE,
+    WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETFOCUS, WM_SETFONT, WM_SIZE,
+    WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 use windows_numerics::Vector2;
 
@@ -68,6 +68,7 @@ use crate::webview_host::WebViewHost;
 const WM_OMNIBOX_SUBMIT: u32 = WM_APP + 1;
 const WM_UI_SYNC: u32 = WM_APP + 2;
 const WM_OPEN_URL_TAB: u32 = WM_APP + 3;
+const WM_FILTERS_READY: u32 = WM_APP + 4;
 const TIMER_HIBERNATE: usize = 1;
 
 const BASE_TABSTRIP_H: i32 = 40;
@@ -423,8 +424,42 @@ pub fn run_browser_gui() -> i32 {
         pending_clone.borrow_mut().push(url);
         let _ = PostMessageW(Some(hwnd), WM_OPEN_URL_TAB, WPARAM(0), LPARAM(0));
     });
+    let filters_dir = runtime.borrow().store.filters_dir();
+    let hwnd_raw = hwnd.0 as usize;
+    let update_filters_cb = Rc::new(move || {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let dir = filters_dir.clone();
+        std::thread::spawn(move || {
+            let _ = std::fs::create_dir_all(&dir);
+            for (name, url) in [
+                ("easylist.txt", "https://easylist.to/easylist/easylist.txt"),
+                (
+                    "easyprivacy.txt",
+                    "https://easylist.to/easylist/easyprivacy.txt",
+                ),
+            ] {
+                let out = dir.join(name);
+                let _ = std::process::Command::new("curl.exe")
+                    .args(["-sSL", "--max-time", "30", url, "-o"])
+                    .arg(&out)
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .status();
+            }
+            unsafe {
+                let target_hwnd = HWND(hwnd_raw as *mut _);
+                let _ = PostMessageW(Some(target_hwnd), WM_FILTERS_READY, WPARAM(0), LPARAM(0));
+            }
+        });
+    });
 
-    let webview_host = WebViewHost::new(hwnd, runtime.clone(), ui_sync_cb, new_tab_cb);
+    let webview_host = WebViewHost::new(
+        hwnd,
+        runtime.clone(),
+        ui_sync_cb,
+        new_tab_cb,
+        update_filters_cb,
+    );
     let dpi = unsafe { GetDpiForWindow(hwnd) as i32 }.max(96);
     let d2d = D2DResources::new(dpi).expect("Failed to initialize Direct2D/DirectWrite");
 
@@ -606,6 +641,24 @@ fn open_and_show_tab(state: &mut BrowserWindowState, url: &str, container_id: u3
         .tabs
         .open_tab(url, container_id, now);
     activate_and_show_tab(state, id);
+}
+
+fn open_or_focus_internal_tab(state: &mut BrowserWindowState, target_url: &str) {
+    let existing_id = state
+        .runtime
+        .borrow()
+        .tabs
+        .tabs()
+        .iter()
+        .find(|t| t.url.trim_end_matches('/') == target_url)
+        .map(|t| t.id);
+
+    if let Some(id) = existing_id {
+        activate_and_show_tab(state, id);
+        state.webview_host.borrow().reload(id, target_url);
+    } else {
+        open_and_show_tab(state, target_url, state.active_container_id);
+    }
 }
 
 fn activate_and_show_tab(state: &mut BrowserWindowState, tab_id: u64) {
@@ -1067,6 +1120,21 @@ unsafe extern "system" fn main_wnd_proc(
             }
             LRESULT(0)
         }
+        WM_FILTERS_READY => {
+            let filters_dir = state.runtime.borrow().store.filters_dir();
+            state
+                .runtime
+                .borrow_mut()
+                .adblock
+                .load_filter_directory(&filters_dir);
+            if let Some(tab) = state.runtime.borrow().tabs.active_tab().cloned() {
+                state.webview_host.borrow().reload(tab.id, &tab.url);
+            }
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == TIMER_HIBERNATE => {
             let now = now_epoch_secs();
             let threshold = state.runtime.borrow().settings.hibernate_after_secs;
@@ -1109,13 +1177,23 @@ unsafe extern "system" fn main_wnd_proc(
             execute_hit_action(state, action);
             LRESULT(0)
         }
+        WM_MBUTTONDOWN => {
+            let x = (lparam.0 & 0xFFFF) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            if let HitAction::ActivateTab(tab_id) | HitAction::CloseTab(tab_id) =
+                hit_test(&state.hit_rects, x, y)
+            {
+                close_tab_by_id(state, tab_id);
+            }
+            LRESULT(0)
+        }
         WM_RBUTTONUP => {
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
             let action = hit_test(&state.hit_rects, x, y);
             match action {
                 HitAction::Shields => {
-                    open_and_show_tab(state, "qwikr://shields", state.active_container_id);
+                    open_or_focus_internal_tab(state, "qwikr://shields");
                 }
                 HitAction::ActivateTab(tab_id) | HitAction::CloseTab(tab_id) => {
                     show_tab_context_menu(state, tab_id);
@@ -1202,7 +1280,7 @@ fn execute_hit_action(state: &mut BrowserWindowState, action: HitAction) {
             let active = state.runtime.borrow().tabs.active_tab().cloned();
             if let Some(tab) = active {
                 if tab.url.starts_with("qwikr://") {
-                    open_and_show_tab(state, "qwikr://shields", state.active_container_id);
+                    open_or_focus_internal_tab(state, "qwikr://shields");
                     return;
                 }
                 if let Some(host) = extract_host_simple(&tab.url) {
@@ -1224,7 +1302,7 @@ fn execute_hit_action(state: &mut BrowserWindowState, action: HitAction) {
             }
         }
         HitAction::Settings => {
-            open_and_show_tab(state, "qwikr://settings", state.active_container_id);
+            open_or_focus_internal_tab(state, "qwikr://settings");
         }
         HitAction::WinMinimize => unsafe {
             let _ = ShowWindow(state.hwnd, SW_MINIMIZE);
