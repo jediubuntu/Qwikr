@@ -483,9 +483,18 @@ impl QwikrRuntime {
 
     /// Resolves raw Omnibox input and enforces privacy + adblock rules.
     pub fn resolve_omnibox(&mut self, raw_input: &str) -> NavigationDecision {
+        let trimmed = raw_input.trim();
+        if let Some(q) = trimmed.strip_prefix("qwikr://search?q=") {
+            let url = self.settings.search_engine.search_url(q);
+            return NavigationDecision::Proceed(SanitizedUrl {
+                url,
+                upgraded_to_https: false,
+                stripped_param_count: 0,
+            });
+        }
         let sanitized = self
             .privacy
-            .resolve_omnibox_input(raw_input, self.settings.search_engine);
+            .resolve_omnibox_input(trimmed, self.settings.search_engine);
         match self
             .adblock
             .check_request(&sanitized.url, None, ResourceKind::Document, "GET")
@@ -566,14 +575,21 @@ impl QwikrRuntime {
 
     fn render_newtab_html(&self) -> String {
         let bookmarks_html = if self.bookmarks.is_empty() {
-            String::from("<p class='muted'>No bookmarks yet. Press <b>Ctrl+D</b> on any page to save it locally.</p>")
+            String::from("<span class='empty'>Press <b>Ctrl+D</b> on any page to pin a bookmark here.</span>")
         } else {
             self.bookmarks
                 .iter()
                 .map(|b| {
+                    let initial = b
+                        .title
+                        .chars()
+                        .next()
+                        .unwrap_or('Q')
+                        .to_ascii_uppercase();
                     format!(
-                        "<a class='chip' href='{}'>{}</a>",
+                        "<a class='tile' href='{}'><div class='ico'>{}</div><div class='tname'>{}</div></a>",
                         html_escape(&b.url),
+                        initial,
                         html_escape(&b.title)
                     )
                 })
@@ -581,36 +597,99 @@ impl QwikrRuntime {
                 .join("")
         };
 
+        let search_action = self.settings.search_engine.search_url("");
+        let (base_action, _) = search_action
+            .split_once('?')
+            .unwrap_or(("https://duckduckgo.com/", ""));
+        let param_name = match self.settings.search_engine {
+            SearchEngine::Startpage => "query",
+            _ => "q",
+        };
+
         format!(
             r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Qwikr New Tab</title>
 <style>
-:root{{color-scheme:dark}}body{{margin:0;min-height:100vh;background:#0f1117;color:#e5e7eb;font-family:"Segoe UI",system-ui,sans-serif;display:flex;align-items:center;justify-content:center}}
-.card{{max-width:720px;width:90%;padding:32px;border-radius:16px;background:#161922;border:1px solid #262b38;box-shadow:0 16px 40px rgba(0,0,0,.45)}}
-h1{{margin:0 0 6px;font-size:28px;font-weight:700;color:#fff}}
-.sub{{color:#9ca3af;margin:0 0 24px;font-size:14px}}
-.stats{{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:24px}}
-.stat{{background:#0f1117;border:1px solid #232836;border-radius:10px;padding:14px}}
-.val{{font-size:22px;font-weight:700;color:#38bdf8}}.lbl{{font-size:12px;color:#9ca3af;margin-top:4px}}
-.chips{{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}}
-.chip{{padding:8px 12px;border-radius:8px;background:#1f2430;color:#e5e7eb;text-decoration:none;border:1px solid #2e3445;font-size:13px}}
-.chip:hover{{border-color:#38bdf8}}
-.muted{{color:#9ca3af;font-size:13px}}
-.kbd{{display:inline-block;padding:2px 6px;background:#232836;border-radius:4px;font-size:12px;color:#cbd5e1}}
-</style></head><body><div class="card">
-<h1>Qwikr</h1>
-<p class="sub">Lightweight, Zero-Telemetry Windows 10/11 Browser &bull; Search via {}</p>
-<div class="stats">
-  <div class="stat"><div class="val">{}</div><div class="lbl">Ads & Trackers Blocked</div></div>
-  <div class="stat"><div class="val">{}</div><div class="lbl">Active Rules Loaded</div></div>
-  <div class="stat"><div class="val">0</div><div class="lbl">Telemetry Bytes Sent</div></div>
+:root{{color-scheme:dark}}
+*{{box-sizing:border-box}}
+body{{
+  margin:0;min-height:100vh;color:#e5e7eb;font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif;
+  background:radial-gradient(900px 420px at 50% -10%,rgba(56,189,248,.16),transparent 65%),
+             radial-gradient(700px 380px at 80% 10%,rgba(168,85,247,.10),transparent 60%),#090b10;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;padding:36px 20px;
+}}
+.wrap{{max-width:780px;width:100%;display:flex;flex-direction:column;align-items:center}}
+.brand{{display:flex;align-items:center;gap:12px;margin-bottom:8px}}
+.logo{{
+  width:38px;height:38px;border-radius:11px;display:grid;place-items:center;font-weight:800;font-size:19px;
+  background:linear-gradient(135deg,#38bdf8,#818cf8);color:#090b10;box-shadow:0 8px 24px rgba(56,189,248,.28)
+}}
+h1{{margin:0;font-size:32px;font-weight:700;letter-spacing:-0.02em;color:#f9fafb}}
+.sub{{margin:0 0 26px;color:#94a3b8;font-size:13.5px}}
+.searchbar{{
+  width:100%;max-width:620px;display:flex;align-items:center;gap:10px;
+  background:rgba(22,26,37,.88);border:1px solid #262e42;border-radius:999px;padding:7px 8px 7px 18px;
+  box-shadow:0 12px 32px rgba(0,0,0,.45);transition:border-color .15s,box-shadow .15s;margin-bottom:28px
+}}
+.searchbar:focus-within{{border-color:#38bdf8;box-shadow:0 0 0 3px rgba(56,189,248,.16),0 14px 36px rgba(0,0,0,.55)}}
+.searchbar input{{
+  flex:1;background:transparent;border:none;outline:none;color:#f8fafc;font-size:15px;font-family:inherit
+}}
+.searchbar input::placeholder{{color:#64748b}}
+.searchbar button{{
+  border:none;border-radius:999px;padding:9px 18px;background:#38bdf8;color:#08101a;
+  font-weight:600;font-size:13px;cursor:pointer
+}}
+.searchbar button:hover{{background:#7dd3fc}}
+.sec-title{{width:100%;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:#64748b;margin:0 0 10px}}
+.grid{{width:100%;display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-bottom:24px}}
+.tile{{
+  display:flex;align-items:center;gap:10px;padding:11px 12px;border-radius:12px;text-decoration:none;
+  background:rgba(20,24,35,.82);border:1px solid #202636;color:#e2e8f0;transition:transform .12s,border-color .12s,background .12s
+}}
+.tile:hover{{transform:translateY(-1px);border-color:#38bdf8;background:#1a2030}}
+.ico{{
+  width:28px;height:28px;border-radius:8px;display:grid;place-items:center;font-weight:700;font-size:13px;
+  background:rgba(56,189,248,.14);color:#38bdf8;flex-shrink:0
+}}
+.tname{{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+.pillrow{{
+  display:flex;flex-wrap:wrap;gap:10px;justify-content:center;padding:10px 16px;border-radius:999px;
+  background:rgba(17,21,31,.8);border:1px solid #1e2433;font-size:12.5px;color:#94a3b8
+}}
+.pillrow b{{color:#e2e8f0}}.dot{{color:#22c55e}}
+.empty{{grid-column:1 / -1;color:#64748b;font-size:13px}}
+</style></head><body><div class="wrap">
+<div class="brand"><div class="logo">Q</div><h1>Qwikr</h1></div>
+<p class="sub">Zero-Telemetry Windows Browser &bull; Private by Default</p>
+<form class="searchbar" action="{}" method="get">
+  <input type="text" name="{}" placeholder="Search privately with {} or type a URL..." autofocus autocomplete="off">
+  <button type="submit">Search</button>
+</form>
+<div class="sec-title">Quick Access</div>
+<div class="grid">
+  <a class="tile" href="https://duckduckgo.com"><div class="ico">D</div><div class="tname">DuckDuckGo</div></a>
+  <a class="tile" href="https://github.com"><div class="ico">G</div><div class="tname">GitHub</div></a>
+  <a class="tile" href="https://www.wikipedia.org"><div class="ico">W</div><div class="tname">Wikipedia</div></a>
+  <a class="tile" href="https://docs.rs"><div class="ico">R</div><div class="tname">Docs.rs</div></a>
+  <a class="tile" href="https://news.ycombinator.com"><div class="ico">Y</div><div class="tname">Hacker News</div></a>
+  <a class="tile" href="qwikr://shields"><div class="ico" style="color:#22c55e;background:rgba(34,197,94,.14)">S</div><div class="tname">Shields</div></a>
+  <a class="tile" href="qwikr://settings"><div class="ico" style="color:#a855f7;background:rgba(168,85,247,.14)">*</div><div class="tname">Settings</div></a>
 </div>
-<div><strong>Local Bookmarks</strong><div class="chips">{}</div></div>
-<p class="muted" style="margin-top:24px">Shortcuts: <span class="kbd">Ctrl+T</span> New Tab &bull; <span class="kbd">Ctrl+Shift+P</span> Private &bull; <span class="kbd">Ctrl+L</span> Address Bar &bull; <span class="kbd">Ctrl+B</span> Toggle Sidebar &bull; <span class="kbd">Ctrl+W</span> Close Tab</p>
+<div class="sec-title">Bookmarks</div>
+<div class="grid">{}</div>
+<div class="pillrow">
+  <span><span class="dot">&#9679;</span> Shields Active</span><span>&bull;</span>
+  <span><b>{}</b> Trackers Blocked</span><span>&bull;</span>
+  <span><b>{}</b> Filter Rules</span><span>&bull;</span>
+  <span><b>0</b> Telemetry</span>
+</div>
 </div></body></html>"#,
+            html_escape(base_action),
+            param_name,
             self.settings.search_engine.label(),
+            bookmarks_html,
             self.adblock.blocked_count(),
             self.adblock.rule_line_count(),
-            bookmarks_html
         )
     }
 

@@ -90,7 +90,10 @@ mod win32 {
     use std::mem::size_of;
 
     use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
-    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+    use windows::Win32::Graphics::Dwm::{
+        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
+        DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    };
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
         SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -105,6 +108,7 @@ mod win32 {
         PROCESS_POWER_THROTTLING_STATE, PROCESS_SET_INFORMATION, PROCESS_SET_QUOTA,
         PROCESS_TERMINATE,
     };
+    use windows::Win32::UI::Controls::MARGINS;
     use windows::Win32::UI::HiDpi::{
         SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
@@ -183,10 +187,18 @@ mod win32 {
         }
     }
 
-    /// Enables dark mode title bar on Windows 10 (build 18985+) and Windows 11.
+    /// Enables dark mode, rounded Windows 11 corners, subtle dark border, and 1px shadow frame.
     pub fn apply_dark_title_bar(hwnd: HWND) {
         let dark: i32 = 1;
-        // SAFETY: `hwnd` is a valid window handle and `dark` is a 4-byte BOOL.
+        let round: i32 = DWMWCP_ROUND.0;
+        let border_color: u32 = 0x003B_2C27; // #272C3B
+        let margins = MARGINS {
+            cxLeftWidth: 0,
+            cxRightWidth: 0,
+            cyTopHeight: 1,
+            cyBottomHeight: 0,
+        };
+        // SAFETY: `hwnd` is a valid window handle and attribute pointers match expected DWORD sizes.
         unsafe {
             let _ = DwmSetWindowAttribute(
                 hwnd,
@@ -194,6 +206,19 @@ mod win32 {
                 (&raw const dark).cast::<c_void>(),
                 size_of::<i32>() as u32,
             );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&raw const round).cast::<c_void>(),
+                size_of::<i32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                (&raw const border_color).cast::<c_void>(),
+                size_of::<u32>() as u32,
+            );
+            let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
         }
     }
 

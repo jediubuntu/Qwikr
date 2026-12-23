@@ -1,7 +1,10 @@
-//! Native Win32 dark-mode UI shell for Qwikr (Windows 10 & Windows 11).
+//! Modern frameless Direct2D + DirectWrite UI shell for Qwikr (Windows 10 & Windows 11).
 //!
-//! Renders a double-buffered custom chrome toolbar + collapsible vertical-tab sidebar,
-//! hosts an `EDIT` omnibox, and delegates page rendering to `WebViewHost`.
+//! Features:
+//! - Frameless integrated titlebar with native Windows Snap/Resize (`WM_NCCALCSIZE` / `WM_NCHITTEST`)
+//! - GPU-accelerated Direct2D rounded pills, vector icons, and DirectWrite typography
+//! - Pill omnibox with HTTPS lock indicator, container badge, live Shields counter, and bookmark star
+//! - Arc/Zen-style collapsible vertical tab cards with monogram badges and context actions
 
 #![allow(unsafe_code)]
 
@@ -13,35 +16,53 @@ use qwikr_core::{NavigationDecision, QwikrRuntime, TabLifecycle};
 use qwikr_windows::{apply_dark_title_bar, enable_per_monitor_dpi};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F, D2D_SIZE_U};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LINE_JOIN_ROUND,
+    D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT,
+    D2D1_STROKE_STYLE_PROPERTIES,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD,
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush,
-    DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, FrameRect, InvalidateRect, SelectObject,
-    SetBkMode, SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET,
-    DEFAULT_PITCH, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, FF_SWISS,
-    FW_BOLD, FW_NORMAL, HBRUSH, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY,
-    TRANSPARENT,
+    BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, EndPaint, InvalidateRect,
+    ScreenToClient, SetBkColor, SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
+    DEFAULT_CHARSET, DEFAULT_PITCH, FF_SWISS, FW_NORMAL, HBRUSH, HDC, HFONT, HGDIOBJ,
+    OUT_DEFAULT_PRECIS, PAINTSTRUCT,
 };
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
     InitCommonControlsEx, EM_SETSEL, ICC_STANDARD_CLASSES, INITCOMMONCONTROLSEX,
 };
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_F5, VK_LEFT, VK_MENU, VK_RETURN, VK_RIGHT,
-    VK_SHIFT, VK_TAB,
+    GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_F5, VK_LEFT, VK_MENU, VK_RETURN,
+    VK_RIGHT, VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallWindowProcW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DispatchMessageW, GetClientRect, GetCursorPos, GetMessageW, GetWindowLongPtrW,
-    GetWindowTextLengthW, GetWindowTextW, KillTimer, LoadCursorW, PostMessageW, PostQuitMessage,
-    RegisterClassW, SendMessageW, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
-    ShowWindow, TrackPopupMenu, TranslateMessage, CW_USEDEFAULT, ES_AUTOHSCROLL, GWLP_USERDATA,
-    GWLP_WNDPROC, IDC_ARROW, MF_STRING, MSG, SWP_NOZORDER, SW_SHOW, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_CREATE, WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SETFONT, WM_SIZE,
-    WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW, WNDPROC, WS_CHILD, WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW,
-    WS_VISIBLE,
+    DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos, GetMessageW, GetWindowLongPtrW,
+    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsZoomed, KillTimer, LoadCursorW,
+    PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, SetWindowTextW, ShowWindow, TrackPopupMenu, TranslateMessage, CW_USEDEFAULT,
+    ES_AUTOHSCROLL, GWLP_USERDATA, GWLP_WNDPROC, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION,
+    HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW, MF_STRING, MSG,
+    NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE,
+    SW_RESTORE, SW_SHOW, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
+    WM_CLOSE, WM_CREATE, WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETFONT, WM_SIZE,
+    WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
+use windows_numerics::Vector2;
 
 use crate::webview_host::WebViewHost;
 
@@ -50,33 +71,25 @@ const WM_UI_SYNC: u32 = WM_APP + 2;
 const WM_OPEN_URL_TAB: u32 = WM_APP + 3;
 const TIMER_HIBERNATE: usize = 1;
 
-const BASE_TOOLBAR_H: i32 = 46;
-const BASE_SIDEBAR_W: i32 = 236;
-const BASE_TAB_ROW_H: i32 = 36;
-const BASE_SIDEBAR_TOP_H: i32 = 42;
-const BASE_SIDEBAR_FOOTER_H: i32 = 34;
+const BASE_TOOLBAR_H: i32 = 48;
+const BASE_SIDEBAR_W: i32 = 248;
+const BASE_TAB_ROW_H: i32 = 40;
+const BASE_SIDEBAR_TOP_H: i32 = 46;
+const BASE_SIDEBAR_FOOTER_H: i32 = 46;
 
 const CMD_CTX_PIN: usize = 1001;
 const CMD_CTX_HIBERNATE: usize = 1002;
 const CMD_CTX_NEW_PRIVATE: usize = 1003;
 const CMD_CTX_CLOSE: usize = 1004;
 
-// Color palette (COLORREF = 0x00BBGGRR)
-const COL_BG_DARK: u32 = 0x0017_110F; // #0F1117
-const COL_CHROME_BG: u32 = 0x0022_1916; // #161922
-const COL_SURFACE: u32 = 0x0030_231E; // #1E2330
-const COL_SURFACE_HOVER: u32 = 0x003E_2E27; // #272E3E
-const COL_BORDER: u32 = 0x0042_312B; // #2B3142
-const COL_TEXT: u32 = 0x00EB_E7E5; // #E5E7EB
-const COL_MUTED: u32 = 0x00AF_A39C; // #9CA3AF
-const COL_ACCENT: u32 = 0x00F8_BD38; // #38BDF8
-const COL_GREEN: u32 = 0x005E_C522; // #22C55E
-const COL_RED: u32 = 0x0044_44EF; // #EF4444
-const COL_GOLD: u32 = 0x000B_9EF5; // #F59E0B
+// GDI COLORREF (0x00BBGGRR) for EDIT control background
+const COL_OMNIBOX_GDI: u32 = 0x0025_1A16; // #161A25
+const COL_TEXT_GDI: u32 = 0x00F5_ECE8; // #E8ECF5
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HitAction {
     None,
+    ToggleSidebar,
     Back,
     Forward,
     Reload,
@@ -84,6 +97,9 @@ enum HitAction {
     Shields,
     Container,
     Settings,
+    WinMinimize,
+    WinMaximize,
+    WinClose,
     NewTab,
     NewPrivateTab,
     ActivateTab(u64),
@@ -95,11 +111,133 @@ struct HitRect {
     action: HitAction,
 }
 
+struct D2DResources {
+    factory: ID2D1Factory,
+    target: Option<ID2D1HwndRenderTarget>,
+    stroke_round: Option<ID2D1StrokeStyle>,
+    fmt_ui: IDWriteTextFormat,
+    fmt_bold: IDWriteTextFormat,
+    fmt_small: IDWriteTextFormat,
+    fmt_center: IDWriteTextFormat,
+}
+
+impl D2DResources {
+    fn new(dpi: i32) -> windows::core::Result<Self> {
+        let factory: ID2D1Factory =
+            unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
+        let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+
+        let stroke_props = D2D1_STROKE_STYLE_PROPERTIES {
+            startCap: D2D1_CAP_STYLE_ROUND,
+            endCap: D2D1_CAP_STYLE_ROUND,
+            dashCap: D2D1_CAP_STYLE_ROUND,
+            lineJoin: D2D1_LINE_JOIN_ROUND,
+            miterLimit: 2.0,
+            ..Default::default()
+        };
+        let stroke_round = unsafe { factory.CreateStrokeStyle(&stroke_props, None).ok() };
+
+        let ui_px = (13.0 * dpi as f32) / 96.0;
+        let sm_px = (11.5 * dpi as f32) / 96.0;
+        let fmt_ui = create_dwrite_format(&dwrite, ui_px, DWRITE_FONT_WEIGHT_NORMAL, false)?;
+        let fmt_bold = create_dwrite_format(&dwrite, ui_px, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?;
+        let fmt_small = create_dwrite_format(&dwrite, sm_px, DWRITE_FONT_WEIGHT_NORMAL, false)?;
+        let fmt_center = create_dwrite_format(&dwrite, sm_px, DWRITE_FONT_WEIGHT_BOLD, true)?;
+
+        Ok(Self {
+            factory,
+            target: None,
+            stroke_round,
+            fmt_ui,
+            fmt_bold,
+            fmt_small,
+            fmt_center,
+        })
+    }
+
+    fn ensure_target(
+        &mut self,
+        hwnd: HWND,
+        width: u32,
+        height: u32,
+    ) -> Option<ID2D1HwndRenderTarget> {
+        if let Some(t) = &self.target {
+            return Some(t.clone());
+        }
+        let rt_props = D2D1_RENDER_TARGET_PROPERTIES::default();
+        let hwnd_props = D2D1_HWND_RENDER_TARGET_PROPERTIES {
+            hwnd,
+            pixelSize: D2D_SIZE_U {
+                width: width.max(1),
+                height: height.max(1),
+            },
+            presentOptions: D2D1_PRESENT_OPTIONS_NONE,
+        };
+        if let Ok(target) = unsafe { self.factory.CreateHwndRenderTarget(&rt_props, &hwnd_props) } {
+            unsafe {
+                target.SetDpi(96.0, 96.0);
+            }
+            self.target = Some(target.clone());
+            Some(target)
+        } else {
+            None
+        }
+    }
+
+    fn resize(&mut self, width: u32, height: u32) {
+        if let Some(t) = &self.target {
+            let size = D2D_SIZE_U {
+                width: width.max(1),
+                height: height.max(1),
+            };
+            unsafe {
+                let _ = t.Resize(&size);
+            }
+        }
+    }
+}
+
+fn create_dwrite_format(
+    dwrite: &IDWriteFactory,
+    size: f32,
+    weight: windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT,
+    centered: bool,
+) -> windows::core::Result<IDWriteTextFormat> {
+    unsafe {
+        let fmt = dwrite.CreateTextFormat(
+            w!("Segoe UI"),
+            None,
+            weight,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            size,
+            w!("en-us"),
+        )?;
+        let _ = fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        let _ = fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        let _ = fmt.SetTextAlignment(if centered {
+            DWRITE_TEXT_ALIGNMENT_CENTER
+        } else {
+            DWRITE_TEXT_ALIGNMENT_LEADING
+        });
+        if let Ok(sign) = dwrite.CreateEllipsisTrimmingSign(&fmt) {
+            let trimming = DWRITE_TRIMMING {
+                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                delimiter: 0,
+                delimiterCount: 0,
+            };
+            let _ = fmt.SetTrimming(&trimming, &sign);
+        }
+        Ok(fmt)
+    }
+}
+
 struct BrowserWindowState {
     hwnd: HWND,
     omnibox: HWND,
     omnibox_orig_proc: WNDPROC,
     dpi: i32,
+    d2d: D2DResources,
     runtime: Rc<RefCell<QwikrRuntime>>,
     webview_host: Rc<RefCell<WebViewHost>>,
     active_container_id: u32,
@@ -107,8 +245,7 @@ struct BrowserWindowState {
     hit_rects: Vec<HitRect>,
     hover_action: HitAction,
     pending_new_urls: Rc<RefCell<Vec<String>>>,
-    font_ui: HFONT,
-    font_bold: HFONT,
+    font_omnibox: HFONT,
     brush_omnibox: HBRUSH,
     last_omnibox_url: String,
 }
@@ -116,11 +253,8 @@ struct BrowserWindowState {
 impl Drop for BrowserWindowState {
     fn drop(&mut self) {
         unsafe {
-            if !self.font_ui.is_invalid() {
-                let _ = DeleteObject(HGDIOBJ(self.font_ui.0));
-            }
-            if !self.font_bold.is_invalid() {
-                let _ = DeleteObject(HGDIOBJ(self.font_bold.0));
+            if !self.font_omnibox.is_invalid() {
+                let _ = DeleteObject(HGDIOBJ(self.font_omnibox.0));
             }
             if !self.brush_omnibox.is_invalid() {
                 let _ = DeleteObject(HGDIOBJ(self.brush_omnibox.0));
@@ -129,7 +263,7 @@ impl Drop for BrowserWindowState {
     }
 }
 
-/// Launches the Qwikr Windows 10/11 GUI message loop.
+/// Launches the Qwikr modern Windows 10/11 GUI message loop.
 pub fn run_browser_gui() -> i32 {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -163,11 +297,11 @@ pub fn run_browser_gui() -> i32 {
             WINDOW_EX_STYLE(0),
             class_name,
             w!("Qwikr"),
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN_SAFE(),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            1320,
-            840,
+            1360,
+            860,
             None,
             None,
             Some(hinstance.into()),
@@ -194,25 +328,22 @@ pub fn run_browser_gui() -> i32 {
     });
 
     let webview_host = WebViewHost::new(hwnd, runtime.clone(), ui_sync_cb, new_tab_cb);
-    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd) as i32 }.max(96);
+    let dpi = unsafe { GetDpiForWindow(hwnd) as i32 }.max(96);
+    let d2d = D2DResources::new(dpi).expect("Failed to initialize Direct2D/DirectWrite");
 
-    let font_ui = create_ui_font(dpi, false);
-    let font_bold = create_ui_font(dpi, true);
-    let brush_omnibox = unsafe { CreateSolidBrush(COLORREF(COL_SURFACE)) };
+    let font_omnibox = create_gdi_omnibox_font(dpi);
+    let brush_omnibox = unsafe { CreateSolidBrush(COLORREF(COL_OMNIBOX_GDI)) };
 
     let omnibox = unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             w!("EDIT"),
             w!(""),
-            WS_CHILD
-                | WS_VISIBLE
-                | WS_CLIPSIBLINGS
-                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
             0,
             0,
             100,
-            26,
+            24,
             Some(hwnd),
             None,
             Some(hinstance.into()),
@@ -225,7 +356,7 @@ pub fn run_browser_gui() -> i32 {
         SendMessageW(
             omnibox,
             WM_SETFONT,
-            Some(WPARAM(font_ui.0 as usize)),
+            Some(WPARAM(font_omnibox.0 as usize)),
             Some(LPARAM(1)),
         );
     }
@@ -246,6 +377,7 @@ pub fn run_browser_gui() -> i32 {
         omnibox,
         omnibox_orig_proc,
         dpi,
+        d2d,
         runtime,
         webview_host,
         active_container_id: 0,
@@ -253,8 +385,7 @@ pub fn run_browser_gui() -> i32 {
         hit_rects: Vec::new(),
         hover_action: HitAction::None,
         pending_new_urls,
-        font_ui,
-        font_bold,
+        font_omnibox,
         brush_omnibox,
         last_omnibox_url: String::new(),
     });
@@ -265,13 +396,25 @@ pub fn run_browser_gui() -> i32 {
         let _ = SetTimer(Some(hwnd), TIMER_HIBERNATE, 15_000, None);
     }
 
-    // Restore saved session or open fresh Qwikr New Tab.
     restore_or_open_initial_tabs(unsafe { &mut *state_ptr });
     layout_children(unsafe { &mut *state_ptr });
     sync_omnibox_and_title(unsafe { &mut *state_ptr });
 
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOW);
+        // Force initial WM_NCCALCSIZE recalculation for frameless top bar.
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            windows::Win32::UI::WindowsAndMessaging::SWP_FRAMECHANGED
+                | windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
+                | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE
+                | SWP_NOZORDER,
+        );
     }
 
     let mut msg = MSG::default();
@@ -288,11 +431,6 @@ pub fn run_browser_gui() -> i32 {
     0
 }
 
-#[allow(non_snake_case)]
-fn WS_CLIPCHILDREN_SAFE() -> windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE {
-    windows::Win32::UI::WindowsAndMessaging::WS_CLIPCHILDREN
-}
-
 fn scale(px: i32, dpi: i32) -> i32 {
     (px * dpi + 48) / 96
 }
@@ -304,16 +442,15 @@ fn now_epoch_secs() -> u64 {
         .unwrap_or(0)
 }
 
-fn create_ui_font(dpi: i32, bold: bool) -> HFONT {
+fn create_gdi_omnibox_font(dpi: i32) -> HFONT {
     let height = -scale(14, dpi);
-    let weight = if bold { FW_BOLD.0 } else { FW_NORMAL.0 };
     unsafe {
         CreateFontW(
             height,
             0,
             0,
             0,
-            weight as i32,
+            FW_NORMAL.0 as i32,
             0,
             0,
             0,
@@ -417,15 +554,7 @@ fn navigate_from_omnibox(state: &mut BrowserWindowState) {
 
     let target_url = match state.runtime.borrow_mut().resolve_omnibox(&raw) {
         NavigationDecision::Proceed(sanitized) => sanitized.url,
-        NavigationDecision::Blocked { rule } => {
-            let msg = format!(
-                "<html><body style='background:#0f1117;color:#e5e7eb;font-family:Segoe UI;padding:40px'>\
-                 <h2>Blocked by Qwikr Shields</h2><p>Matched rule: <code>{}</code></p></body></html>",
-                rule
-            );
-            let _ = msg;
-            String::from("qwikr://shields")
-        }
+        NavigationDecision::Blocked { .. } => String::from("qwikr://shields"),
     };
 
     let active = state
@@ -472,6 +601,30 @@ fn sync_omnibox_and_title(state: &mut BrowserWindowState) {
     }
 }
 
+fn compute_omnibox_bounds(client_right: i32, dpi: i32) -> (RECT, RECT) {
+    let toolbar_h = scale(BASE_TOOLBAR_H, dpi);
+    let nav_end = scale(152, dpi);
+    let right_strip_w = scale(396, dpi);
+    let pill_left = nav_end + scale(8, dpi);
+    let pill_right = (client_right - right_strip_w).max(pill_left + scale(180, dpi));
+    let pill_top = scale(8, dpi);
+    let pill_bottom = toolbar_h - scale(8, dpi);
+    let pill_rect = RECT {
+        left: pill_left,
+        top: pill_top,
+        right: pill_right,
+        bottom: pill_bottom,
+    };
+
+    let edit_rect = RECT {
+        left: pill_left + scale(32, dpi),
+        top: pill_top + scale(6, dpi),
+        right: pill_right - scale(32, dpi),
+        bottom: pill_bottom - scale(4, dpi),
+    };
+    (pill_rect, edit_rect)
+}
+
 fn layout_children(state: &mut BrowserWindowState) {
     let mut client = RECT::default();
     unsafe {
@@ -484,20 +637,15 @@ fn layout_children(state: &mut BrowserWindowState) {
         0
     };
 
-    let nav_left = scale(116, state.dpi);
-    let right_controls_w = scale(320, state.dpi);
-    let omnibox_w = (client.right - nav_left - right_controls_w).max(scale(160, state.dpi));
-    let omnibox_h = scale(26, state.dpi);
-    let omnibox_y = (toolbar_h - omnibox_h) / 2;
-
+    let (_, edit_rect) = compute_omnibox_bounds(client.right, state.dpi);
     unsafe {
         let _ = SetWindowPos(
             state.omnibox,
             None,
-            nav_left,
-            omnibox_y,
-            omnibox_w,
-            omnibox_h,
+            edit_rect.left,
+            edit_rect.top,
+            (edit_rect.right - edit_rect.left).max(60),
+            (edit_rect.bottom - edit_rect.top).max(18),
             SWP_NOZORDER,
         );
     }
@@ -524,7 +672,6 @@ fn handle_global_shortcut(msg: &MSG, hwnd: HWND, state: &mut BrowserWindowState)
     if ctrl && !alt {
         match vk {
             0x54 => {
-                // Ctrl+T
                 open_and_show_tab(state, "qwikr://newtab", state.active_container_id);
                 unsafe {
                     let _ = SetFocus(Some(state.omnibox));
@@ -533,12 +680,10 @@ fn handle_global_shortcut(msg: &MSG, hwnd: HWND, state: &mut BrowserWindowState)
                 return true;
             }
             0x50 | 0x4E if shift => {
-                // Ctrl+Shift+P / Ctrl+Shift+N -> Private container tab
                 open_and_show_tab(state, "qwikr://newtab", 3);
                 return true;
             }
             0x57 => {
-                // Ctrl+W
                 let active_id = state.runtime.borrow().tabs.active_tab_id();
                 if let Some(id) = active_id {
                     close_tab_by_id(state, id);
@@ -546,7 +691,6 @@ fn handle_global_shortcut(msg: &MSG, hwnd: HWND, state: &mut BrowserWindowState)
                 return true;
             }
             0x4C => {
-                // Ctrl+L
                 unsafe {
                     let _ = SetFocus(Some(state.omnibox));
                     SendMessageW(state.omnibox, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
@@ -554,14 +698,12 @@ fn handle_global_shortcut(msg: &MSG, hwnd: HWND, state: &mut BrowserWindowState)
                 return true;
             }
             0x52 => {
-                // Ctrl+R
                 if let Some(tab) = state.runtime.borrow().tabs.active_tab().cloned() {
                     state.webview_host.borrow().reload(tab.id, &tab.url);
                 }
                 return true;
             }
             0x42 => {
-                // Ctrl+B -> toggle vertical tabs sidebar
                 state.sidebar_visible = !state.sidebar_visible;
                 state.runtime.borrow_mut().settings.show_vertical_sidebar = state.sidebar_visible;
                 layout_children(state);
@@ -571,7 +713,6 @@ fn handle_global_shortcut(msg: &MSG, hwnd: HWND, state: &mut BrowserWindowState)
                 return true;
             }
             0x44 => {
-                // Ctrl+D -> toggle bookmark
                 let active_tab = state.runtime.borrow().tabs.active_tab().cloned();
                 if let Some(tab) = active_tab {
                     state
@@ -585,7 +726,6 @@ fn handle_global_shortcut(msg: &MSG, hwnd: HWND, state: &mut BrowserWindowState)
                 return true;
             }
             v if v == VK_TAB.0 => {
-                // Ctrl+Tab -> cycle tabs
                 let next_id = {
                     let rt = state.runtime.borrow();
                     let tabs = rt.tabs.tabs();
@@ -676,6 +816,13 @@ unsafe extern "system" fn omnibox_subclass_proc(
                     return LRESULT(0);
                 }
             }
+            if msg == windows::Win32::UI::WindowsAndMessaging::WM_SETFOCUS
+                || msg == windows::Win32::UI::WindowsAndMessaging::WM_KILLFOCUS
+            {
+                unsafe {
+                    let _ = InvalidateRect(Some(parent_hwnd), None, false);
+                }
+            }
             if let Some(orig) = state.omnibox_orig_proc {
                 return unsafe { CallWindowProcW(Some(orig), hwnd, msg, wparam, lparam) };
             }
@@ -696,6 +843,22 @@ unsafe extern "system" fn main_wnd_proc(
         return LRESULT(0);
     }
 
+    if msg == WM_NCCALCSIZE && wparam.0 != 0 {
+        let zoomed = unsafe { IsZoomed(hwnd) }.as_bool();
+        if zoomed {
+            let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+            let frame_x = unsafe { GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) };
+            let padded = unsafe { GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) };
+            let border = frame_x + padded;
+            let params = unsafe { &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS) };
+            params.rgrc[0].left += border;
+            params.rgrc[0].top += border;
+            params.rgrc[0].right -= border;
+            params.rgrc[0].bottom -= border;
+        }
+        return LRESULT(0);
+    }
+
     if ptr.is_null() {
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
@@ -703,7 +866,62 @@ unsafe extern "system" fn main_wnd_proc(
 
     match msg {
         WM_ERASEBKGND => LRESULT(1),
+        WM_NCHITTEST => {
+            let sx = (lparam.0 & 0xFFFF) as i16 as i32;
+            let sy = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            let mut wr = RECT::default();
+            unsafe {
+                let _ = GetWindowRect(hwnd, &mut wr);
+            }
+            let zoomed = unsafe { IsZoomed(hwnd) }.as_bool();
+            if !zoomed {
+                let b = scale(6, state.dpi);
+                let left = sx < wr.left + b;
+                let right = sx >= wr.right - b;
+                let top = sy < wr.top + b;
+                let bottom = sy >= wr.bottom - b;
+                match (left, top, right, bottom) {
+                    (true, true, _, _) => return LRESULT(HTTOPLEFT as isize),
+                    (_, true, true, _) => return LRESULT(HTTOPRIGHT as isize),
+                    (true, _, _, true) => return LRESULT(HTBOTTOMLEFT as isize),
+                    (_, _, true, true) => return LRESULT(HTBOTTOMRIGHT as isize),
+                    (true, _, _, _) => return LRESULT(HTLEFT as isize),
+                    (_, true, _, _) => return LRESULT(HTTOP as isize),
+                    (_, _, true, _) => return LRESULT(HTRIGHT as isize),
+                    (_, _, _, true) => return LRESULT(HTBOTTOM as isize),
+                    _ => {}
+                }
+            }
+
+            let mut pt = POINT { x: sx, y: sy };
+            unsafe {
+                let _ = ScreenToClient(hwnd, &mut pt);
+            }
+            let toolbar_h = scale(BASE_TOOLBAR_H, state.dpi);
+            if pt.y >= 0 && pt.y < toolbar_h {
+                let mut client = RECT::default();
+                unsafe {
+                    let _ = GetClientRect(hwnd, &mut client);
+                }
+                let (pill_rect, _) = compute_omnibox_bounds(client.right, state.dpi);
+                let in_pill = pt.x >= pill_rect.left
+                    && pt.x < pill_rect.right
+                    && pt.y >= pill_rect.top
+                    && pt.y < pill_rect.bottom;
+                if !in_pill && hit_test(&state.hit_rects, pt.x, pt.y) == HitAction::None {
+                    return LRESULT(HTCAPTION as isize);
+                }
+            }
+            LRESULT(HTCLIENT as isize)
+        }
         WM_SIZE => {
+            let mut client = RECT::default();
+            unsafe {
+                let _ = GetClientRect(hwnd, &mut client);
+            }
+            state
+                .d2d
+                .resize(client.right.max(1) as u32, client.bottom.max(1) as u32);
             layout_children(state);
             unsafe {
                 let _ = InvalidateRect(Some(hwnd), None, false);
@@ -713,8 +931,8 @@ unsafe extern "system" fn main_wnd_proc(
         WM_CTLCOLOREDIT => {
             let hdc = HDC(wparam.0 as *mut _);
             unsafe {
-                SetTextColor(hdc, COLORREF(COL_TEXT));
-                windows::Win32::Graphics::Gdi::SetBkColor(hdc, COLORREF(COL_SURFACE));
+                SetTextColor(hdc, COLORREF(COL_TEXT_GDI));
+                SetBkColor(hdc, COLORREF(COL_OMNIBOX_GDI));
             }
             LRESULT(state.brush_omnibox.0 as isize)
         }
@@ -794,7 +1012,7 @@ unsafe extern "system" fn main_wnd_proc(
             LRESULT(0)
         }
         WM_PAINT => {
-            paint_chrome(state);
+            paint_d2d_chrome(state);
             LRESULT(0)
         }
         WM_CLOSE => {
@@ -804,7 +1022,7 @@ unsafe extern "system" fn main_wnd_proc(
             let _ = std::fs::remove_dir_all(private_dir);
             unsafe {
                 let _ = KillTimer(Some(hwnd), TIMER_HIBERNATE);
-                let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
+                let _ = DestroyWindow(hwnd);
             }
             LRESULT(0)
         }
@@ -833,6 +1051,14 @@ fn hit_test(rects: &[HitRect], x: i32, y: i32) -> HitAction {
 fn execute_hit_action(state: &mut BrowserWindowState, action: HitAction) {
     match action {
         HitAction::None => {}
+        HitAction::ToggleSidebar => {
+            state.sidebar_visible = !state.sidebar_visible;
+            state.runtime.borrow_mut().settings.show_vertical_sidebar = state.sidebar_visible;
+            layout_children(state);
+            unsafe {
+                let _ = InvalidateRect(Some(state.hwnd), None, false);
+            }
+        }
         HitAction::Back => {
             if let Some(id) = state.runtime.borrow().tabs.active_tab_id() {
                 state.webview_host.borrow().go_back(id);
@@ -887,6 +1113,19 @@ fn execute_hit_action(state: &mut BrowserWindowState, action: HitAction) {
         HitAction::Settings => {
             open_and_show_tab(state, "qwikr://settings", state.active_container_id);
         }
+        HitAction::WinMinimize => unsafe {
+            let _ = ShowWindow(state.hwnd, SW_MINIMIZE);
+        },
+        HitAction::WinMaximize => unsafe {
+            if IsZoomed(state.hwnd).as_bool() {
+                let _ = ShowWindow(state.hwnd, SW_RESTORE);
+            } else {
+                let _ = ShowWindow(state.hwnd, SW_MAXIMIZE);
+            }
+        },
+        HitAction::WinClose => unsafe {
+            let _ = PostMessageW(Some(state.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+        },
         HitAction::NewTab => {
             open_and_show_tab(state, "qwikr://newtab", state.active_container_id);
         }
@@ -973,19 +1212,85 @@ fn show_tab_context_menu(state: &mut BrowserWindowState, tab_id: u64) {
     }
 }
 
-fn paint_chrome(state: &mut BrowserWindowState) {
+fn color_rgb(hex: u32, a: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: ((hex >> 16) & 0xFF) as f32 / 255.0,
+        g: ((hex >> 8) & 0xFF) as f32 / 255.0,
+        b: (hex & 0xFF) as f32 / 255.0,
+        a,
+    }
+}
+
+fn rect_f(r: RECT) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: r.left as f32,
+        top: r.top as f32,
+        right: r.right as f32,
+        bottom: r.bottom as f32,
+    }
+}
+
+fn rounded_f(r: RECT, rad: f32) -> D2D1_ROUNDED_RECT {
+    D2D1_ROUNDED_RECT {
+        rect: rect_f(r),
+        radiusX: rad,
+        radiusY: rad,
+    }
+}
+
+fn make_brush(
+    target: &ID2D1HwndRenderTarget,
+    hex: u32,
+    alpha: f32,
+) -> Option<ID2D1SolidColorBrush> {
+    let col = color_rgb(hex, alpha);
+    unsafe { target.CreateSolidColorBrush(&col, None).ok() }
+}
+
+fn draw_d2d_text(
+    target: &ID2D1HwndRenderTarget,
+    fmt: &IDWriteTextFormat,
+    text: &str,
+    rect: RECT,
+    brush: &ID2D1SolidColorBrush,
+) {
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    let rf = rect_f(rect);
+    unsafe {
+        target.DrawText(
+            &wide,
+            fmt,
+            &rf,
+            brush,
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
+    }
+}
+
+fn pt(x: f32, y: f32) -> Vector2 {
+    Vector2 { X: x, Y: y }
+}
+
+fn paint_d2d_chrome(state: &mut BrowserWindowState) {
     let mut ps = PAINTSTRUCT::default();
-    let hdc = unsafe { BeginPaint(state.hwnd, &mut ps) };
+    let _hdc = unsafe { BeginPaint(state.hwnd, &mut ps) };
+
     let mut client = RECT::default();
     unsafe {
         let _ = GetClientRect(state.hwnd, &mut client);
     }
 
-    let w = (client.right - client.left).max(1);
-    let h = (client.bottom - client.top).max(1);
-    let mem_dc = unsafe { CreateCompatibleDC(Some(hdc)) };
-    let mem_bmp = unsafe { CreateCompatibleBitmap(hdc, w, h) };
-    let old_bmp = unsafe { SelectObject(mem_dc, HGDIOBJ(mem_bmp.0)) };
+    let Some(target) = state.d2d.ensure_target(
+        state.hwnd,
+        client.right.max(1) as u32,
+        client.bottom.max(1) as u32,
+    ) else {
+        unsafe {
+            let _ = EndPaint(state.hwnd, &ps);
+        }
+        return;
+    };
 
     state.hit_rects.clear();
     let dpi = state.dpi;
@@ -995,280 +1300,671 @@ fn paint_chrome(state: &mut BrowserWindowState) {
     } else {
         0
     };
+    let s = |v: i32| scale(v, dpi);
+    let sf = |v: f32| v * (dpi as f32 / 96.0);
 
     unsafe {
-        SetBkMode(mem_dc, TRANSPARENT);
+        target.BeginDraw();
+        target.Clear(Some(&color_rgb(0x090B10, 1.0)));
     }
 
-    // Background fill
-    fill_solid(mem_dc, client, COL_BG_DARK);
+    let stroke_round = state.d2d.stroke_round.as_ref();
 
-    // Top toolbar background
-    let toolbar_rect = RECT {
-        left: 0,
-        top: 0,
-        right: client.right,
-        bottom: toolbar_h,
+    // Brushes
+    let Some(b_toolbar) = make_brush(&target, 0x0C0E14, 1.0) else {
+        unsafe {
+            let _ = target.EndDraw(None, None);
+            let _ = EndPaint(state.hwnd, &ps);
+        }
+        return;
     };
-    fill_solid(mem_dc, toolbar_rect, COL_CHROME_BG);
-    fill_solid(
-        mem_dc,
-        RECT {
-            left: 0,
-            top: toolbar_h - 1,
-            right: client.right,
-            bottom: toolbar_h,
-        },
-        COL_BORDER,
-    );
+    let b_sidebar = make_brush(&target, 0x090B10, 1.0).unwrap();
+    let b_surface = make_brush(&target, 0x161A25, 1.0).unwrap();
+    let b_card = make_brush(&target, 0x181E2C, 1.0).unwrap();
+    let b_hover = make_brush(&target, 0x1E2536, 1.0).unwrap();
+    let b_border = make_brush(&target, 0x22293A, 1.0).unwrap();
+    let b_border_hi = make_brush(&target, 0x38BDF8, 0.85).unwrap();
+    let b_text = make_brush(&target, 0xE8ECF5, 1.0).unwrap();
+    let b_muted = make_brush(&target, 0x8B95A9, 1.0).unwrap();
+    let b_accent = make_brush(&target, 0x38BDF8, 1.0).unwrap();
+    let b_accent_bg = make_brush(&target, 0x38BDF8, 0.14).unwrap();
+    let b_green = make_brush(&target, 0x22C55E, 1.0).unwrap();
+    let b_green_bg = make_brush(&target, 0x22C55E, 0.13).unwrap();
+    let b_red = make_brush(&target, 0xEF4444, 1.0).unwrap();
+    let b_red_bg = make_brush(&target, 0xEF4444, 0.15).unwrap();
+    let b_close_hover = make_brush(&target, 0xE11D48, 0.90).unwrap();
+    let b_gold = make_brush(&target, 0xF59E0B, 1.0).unwrap();
+    let b_purple = make_brush(&target, 0xA855F7, 1.0).unwrap();
+    let b_purple_bg = make_brush(&target, 0xA855F7, 0.14).unwrap();
 
-    // Left nav buttons
-    let btn_y = scale(9, dpi);
-    let btn_h = scale(28, dpi);
-    let btn_w = scale(30, dpi);
-    draw_button(
-        mem_dc,
-        state,
-        RECT {
-            left: scale(10, dpi),
-            top: btn_y,
-            right: scale(10, dpi) + btn_w,
-            bottom: btn_y + btn_h,
-        },
-        "<",
-        HitAction::Back,
-        COL_TEXT,
-    );
-    draw_button(
-        mem_dc,
-        state,
-        RECT {
-            left: scale(44, dpi),
-            top: btn_y,
-            right: scale(44, dpi) + btn_w,
-            bottom: btn_y + btn_h,
-        },
-        ">",
-        HitAction::Forward,
-        COL_TEXT,
-    );
-    draw_button(
-        mem_dc,
-        state,
-        RECT {
-            left: scale(78, dpi),
-            top: btn_y,
-            right: scale(78, dpi) + btn_w,
-            bottom: btn_y + btn_h,
-        },
-        "R",
-        HitAction::Reload,
-        COL_TEXT,
-    );
-
-    // Omnibox frame
-    let nav_left = scale(116, dpi);
-    let right_controls_w = scale(320, dpi);
-    let omnibox_w = (client.right - nav_left - right_controls_w).max(scale(160, dpi));
-    let omnibox_rect = RECT {
-        left: nav_left - 4,
-        top: scale(7, dpi),
-        right: nav_left + omnibox_w + 4,
-        bottom: toolbar_h - scale(7, dpi),
+    // 1. Top integrated toolbar
+    let tb_rect = D2D_RECT_F {
+        left: 0.0,
+        top: 0.0,
+        right: client.right as f32,
+        bottom: toolbar_h as f32,
     };
-    fill_solid(mem_dc, omnibox_rect, COL_SURFACE);
-    draw_border(mem_dc, omnibox_rect, COL_BORDER);
+    unsafe {
+        target.FillRectangle(&tb_rect, &b_toolbar);
+        target.DrawLine(
+            pt(0.0, toolbar_h as f32 - 0.5),
+            pt(client.right as f32, toolbar_h as f32 - 0.5),
+            &b_border,
+            1.0,
+            stroke_round,
+        );
+    }
 
-    // Right toolbar buttons
-    let rx = client.right - right_controls_w + scale(12, dpi);
-    let (is_bookmarked, shield_label, shield_color, container_label) = {
+    // Left icon buttons: Sidebar toggle, Back, Forward, Reload
+    let nav_y = s(9);
+    let nav_sz = s(30);
+    let nav_specs = [
+        (s(12), HitAction::ToggleSidebar),
+        (s(46), HitAction::Back),
+        (s(80), HitAction::Forward),
+        (s(114), HitAction::Reload),
+    ];
+    for (nx, action) in nav_specs {
+        let r = RECT {
+            left: nx,
+            top: nav_y,
+            right: nx + nav_sz,
+            bottom: nav_y + nav_sz,
+        };
+        if state.hover_action == action {
+            unsafe {
+                target.FillRoundedRectangle(&rounded_f(r, sf(8.0)), &b_hover);
+            }
+        }
+        let cx = (r.left + r.right) as f32 * 0.5;
+        let cy = (r.top + r.bottom) as f32 * 0.5;
+        let icon_brush = if state.hover_action == action {
+            &b_text
+        } else {
+            &b_muted
+        };
+        unsafe {
+            match action {
+                HitAction::ToggleSidebar => {
+                    let bx = D2D1_ROUNDED_RECT {
+                        rect: D2D_RECT_F {
+                            left: cx - sf(7.0),
+                            top: cy - sf(5.5),
+                            right: cx + sf(7.0),
+                            bottom: cy + sf(5.5),
+                        },
+                        radiusX: sf(2.0),
+                        radiusY: sf(2.0),
+                    };
+                    target.DrawRoundedRectangle(&bx, icon_brush, sf(1.4), stroke_round);
+                    target.DrawLine(
+                        pt(cx - sf(2.0), cy - sf(5.5)),
+                        pt(cx - sf(2.0), cy + sf(5.5)),
+                        icon_brush,
+                        sf(1.3),
+                        stroke_round,
+                    );
+                }
+                HitAction::Back => {
+                    target.DrawLine(
+                        pt(cx - sf(5.0), cy),
+                        pt(cx + sf(5.0), cy),
+                        icon_brush,
+                        sf(1.6),
+                        stroke_round,
+                    );
+                    target.DrawLine(
+                        pt(cx - sf(5.0), cy),
+                        pt(cx - sf(0.5), cy - sf(4.5)),
+                        icon_brush,
+                        sf(1.6),
+                        stroke_round,
+                    );
+                    target.DrawLine(
+                        pt(cx - sf(5.0), cy),
+                        pt(cx - sf(0.5), cy + sf(4.5)),
+                        icon_brush,
+                        sf(1.6),
+                        stroke_round,
+                    );
+                }
+                HitAction::Forward => {
+                    target.DrawLine(
+                        pt(cx - sf(5.0), cy),
+                        pt(cx + sf(5.0), cy),
+                        icon_brush,
+                        sf(1.6),
+                        stroke_round,
+                    );
+                    target.DrawLine(
+                        pt(cx + sf(5.0), cy),
+                        pt(cx + sf(0.5), cy - sf(4.5)),
+                        icon_brush,
+                        sf(1.6),
+                        stroke_round,
+                    );
+                    target.DrawLine(
+                        pt(cx + sf(5.0), cy),
+                        pt(cx + sf(0.5), cy + sf(4.5)),
+                        icon_brush,
+                        sf(1.6),
+                        stroke_round,
+                    );
+                }
+                HitAction::Reload => {
+                    let el = D2D1_ELLIPSE {
+                        point: pt(cx, cy),
+                        radiusX: sf(5.5),
+                        radiusY: sf(5.5),
+                    };
+                    target.DrawEllipse(&el, icon_brush, sf(1.5), stroke_round);
+                    target.DrawLine(
+                        pt(cx + sf(2.5), cy - sf(5.5)),
+                        pt(cx + sf(6.0), cy - sf(5.5)),
+                        icon_brush,
+                        sf(1.6),
+                        stroke_round,
+                    );
+                    target.DrawLine(
+                        pt(cx + sf(6.0), cy - sf(5.5)),
+                        pt(cx + sf(6.0), cy - sf(2.0)),
+                        icon_brush,
+                        sf(1.6),
+                        stroke_round,
+                    );
+                }
+                _ => {}
+            }
+        }
+        state.hit_rects.push(HitRect { rect: r, action });
+    }
+
+    // Snapshot runtime state for omnibox, pills, and sidebar
+    let (
+        active_url,
+        is_bookmarked,
+        shield_label,
+        shields_on,
+        container_label,
+        container_color_hex,
+        tabs_snapshot,
+        active_id,
+        total_blocked,
+        total_ram,
+        container_colors,
+    ) = {
         let rt = state.runtime.borrow();
         let active = rt.tabs.active_tab();
-        let url = active.map(|t| t.url.as_str()).unwrap_or("");
+        let url = active.map(|t| t.url.clone()).unwrap_or_default();
         let bookmarked = !url.is_empty() && rt.bookmarks.iter().any(|b| b.url == url);
         let tab_blocked = active.map(|t| t.blocked_on_tab).unwrap_or(0);
-        let shields_on = extract_host_simple(url)
+        let shields_on = extract_host_simple(&url)
             .map(|h| rt.adblock.is_shields_enabled_for_host(h))
             .unwrap_or(true);
         let s_lbl = if shields_on {
-            format!("Shield: {tab_blocked}")
+            format!("Shield {tab_blocked}")
         } else {
-            String::from("Shield: OFF")
+            String::from("Paused")
         };
-        let s_col = if shields_on { COL_GREEN } else { COL_RED };
-        let c_name = rt
-            .tabs
-            .container(state.active_container_id)
+        let c_profile = rt.tabs.container(state.active_container_id);
+        let c_name = c_profile
             .map(|c| c.name.clone())
             .unwrap_or_else(|| String::from("Personal"));
-        (bookmarked, s_lbl, s_col, c_name)
+        let c_hex = c_profile.map(|c| c.accent_rgb).unwrap_or(0x3B82F6);
+        let colors: Vec<(u32, u32)> = rt
+            .tabs
+            .containers()
+            .iter()
+            .map(|c| (c.id, c.accent_rgb))
+            .collect();
+        (
+            url,
+            bookmarked,
+            s_lbl,
+            shields_on,
+            c_name,
+            c_hex,
+            rt.tabs.tabs().to_vec(),
+            rt.tabs.active_tab_id(),
+            rt.adblock.blocked_count(),
+            rt.tabs.total_estimated_ram_mib(),
+            colors,
+        )
     };
 
-    draw_button(
-        mem_dc,
-        state,
-        RECT {
-            left: rx,
-            top: btn_y,
-            right: rx + scale(32, dpi),
-            bottom: btn_y + btn_h,
-        },
+    // 2. Pill Omnibox
+    let (pill_rect, _) = compute_omnibox_bounds(client.right, dpi);
+    let omnibox_focused = unsafe { GetFocus() } == state.omnibox;
+    let pill_rr = rounded_f(pill_rect, sf(16.0));
+    unsafe {
+        target.FillRoundedRectangle(&pill_rr, &b_surface);
+        target.DrawRoundedRectangle(
+            &pill_rr,
+            if omnibox_focused {
+                &b_border_hi
+            } else {
+                &b_border
+            },
+            if omnibox_focused { sf(1.4) } else { sf(1.0) },
+            stroke_round,
+        );
+    }
+
+    // Lock / Shield indicator inside left of pill
+    let lx = pill_rect.left as f32 + sf(16.0);
+    let ly = (pill_rect.top + pill_rect.bottom) as f32 * 0.5;
+    let lock_brush = if active_url.starts_with("https://") {
+        &b_green
+    } else if active_url.starts_with("qwikr://") {
+        &b_accent
+    } else {
+        &b_muted
+    };
+    unsafe {
+        let body = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: lx - sf(4.5),
+                top: ly - sf(1.0),
+                right: lx + sf(4.5),
+                bottom: ly + sf(5.5),
+            },
+            radiusX: sf(1.5),
+            radiusY: sf(1.5),
+        };
+        target.DrawRoundedRectangle(&body, lock_brush, sf(1.3), stroke_round);
+        let shackle = D2D1_ELLIPSE {
+            point: pt(lx, ly - sf(2.0)),
+            radiusX: sf(2.8),
+            radiusY: sf(3.2),
+        };
+        target.DrawEllipse(&shackle, lock_brush, sf(1.3), stroke_round);
+    }
+
+    // Bookmark star button inside right of pill
+    let star_rect = RECT {
+        left: pill_rect.right - s(30),
+        top: pill_rect.top + s(2),
+        right: pill_rect.right - s(4),
+        bottom: pill_rect.bottom - s(2),
+    };
+    let sx = (star_rect.left + star_rect.right) as f32 * 0.5;
+    let sy = (star_rect.top + star_rect.bottom) as f32 * 0.5;
+    if state.hover_action == HitAction::Bookmark {
+        unsafe {
+            target.FillRoundedRectangle(&rounded_f(star_rect, sf(12.0)), &b_hover);
+        }
+    }
+    draw_d2d_text(
+        &target,
+        &state.d2d.fmt_center,
         if is_bookmarked { "★" } else { "☆" },
-        HitAction::Bookmark,
-        if is_bookmarked { COL_GOLD } else { COL_MUTED },
+        star_rect,
+        if is_bookmarked { &b_gold } else { &b_muted },
     );
-    draw_button(
-        mem_dc,
-        state,
-        RECT {
-            left: rx + scale(38, dpi),
-            top: btn_y,
-            right: rx + scale(134, dpi),
-            bottom: btn_y + btn_h,
-        },
+    let _ = (sx, sy);
+    state.hit_rects.push(HitRect {
+        rect: star_rect,
+        action: HitAction::Bookmark,
+    });
+
+    // 3. Right Toolbar Pills & Window Caption Controls
+    let rx = pill_rect.right + s(10);
+    let pill_h = s(28);
+    let py = (toolbar_h - pill_h) / 2;
+
+    // Shields capsule
+    let sh_rect = RECT {
+        left: rx,
+        top: py,
+        right: rx + s(94),
+        bottom: py + pill_h,
+    };
+    let sh_rr = rounded_f(sh_rect, sf(14.0));
+    unsafe {
+        target.FillRoundedRectangle(&sh_rr, if shields_on { &b_green_bg } else { &b_red_bg });
+        if state.hover_action == HitAction::Shields {
+            target.DrawRoundedRectangle(
+                &sh_rr,
+                if shields_on { &b_green } else { &b_red },
+                1.0,
+                stroke_round,
+            );
+        }
+    }
+    draw_d2d_text(
+        &target,
+        &state.d2d.fmt_center,
         &shield_label,
-        HitAction::Shields,
-        shield_color,
+        sh_rect,
+        if shields_on { &b_green } else { &b_red },
     );
-    draw_button(
-        mem_dc,
-        state,
-        RECT {
-            left: rx + scale(140, dpi),
-            top: btn_y,
-            right: rx + scale(232, dpi),
-            bottom: btn_y + btn_h,
-        },
+    state.hit_rects.push(HitRect {
+        rect: sh_rect,
+        action: HitAction::Shields,
+    });
+
+    // Container capsule
+    let ct_rect = RECT {
+        left: sh_rect.right + s(8),
+        top: py,
+        right: sh_rect.right + s(102),
+        bottom: py + pill_h,
+    };
+    let b_cont = make_brush(&target, container_color_hex, 1.0).unwrap();
+    let b_cont_bg = make_brush(&target, container_color_hex, 0.14).unwrap();
+    let ct_rr = rounded_f(ct_rect, sf(14.0));
+    unsafe {
+        target.FillRoundedRectangle(&ct_rr, &b_cont_bg);
+        if state.hover_action == HitAction::Container {
+            target.DrawRoundedRectangle(&ct_rr, &b_cont, 1.0, stroke_round);
+        }
+        let dot = D2D1_ELLIPSE {
+            point: pt(
+                ct_rect.left as f32 + sf(13.0),
+                (ct_rect.top + ct_rect.bottom) as f32 * 0.5,
+            ),
+            radiusX: sf(3.5),
+            radiusY: sf(3.5),
+        };
+        target.FillEllipse(&dot, &b_cont);
+    }
+    draw_d2d_text(
+        &target,
+        &state.d2d.fmt_small,
         &container_label,
-        HitAction::Container,
-        COL_ACCENT,
-    );
-    draw_button(
-        mem_dc,
-        state,
         RECT {
-            left: rx + scale(238, dpi),
-            top: btn_y,
-            right: rx + scale(298, dpi),
-            bottom: btn_y + btn_h,
+            left: ct_rect.left + s(21),
+            top: ct_rect.top,
+            right: ct_rect.right - s(6),
+            bottom: ct_rect.bottom,
         },
-        "Settings",
-        HitAction::Settings,
-        COL_MUTED,
+        &b_text,
     );
+    state.hit_rects.push(HitRect {
+        rect: ct_rect,
+        action: HitAction::Container,
+    });
 
-    // Vertical tabs sidebar
+    // Settings icon button
+    let set_rect = RECT {
+        left: ct_rect.right + s(8),
+        top: py,
+        right: ct_rect.right + s(38),
+        bottom: py + pill_h,
+    };
+    if state.hover_action == HitAction::Settings {
+        unsafe {
+            target.FillRoundedRectangle(&rounded_f(set_rect, sf(8.0)), &b_hover);
+        }
+    }
+    let gx = (set_rect.left + set_rect.right) as f32 * 0.5;
+    let gy = (set_rect.top + set_rect.bottom) as f32 * 0.5;
+    let gb = if state.hover_action == HitAction::Settings {
+        &b_text
+    } else {
+        &b_muted
+    };
+    unsafe {
+        target.DrawEllipse(
+            &D2D1_ELLIPSE {
+                point: pt(gx, gy),
+                radiusX: sf(4.5),
+                radiusY: sf(4.5),
+            },
+            gb,
+            sf(1.6),
+            stroke_round,
+        );
+        target.DrawEllipse(
+            &D2D1_ELLIPSE {
+                point: pt(gx, gy),
+                radiusX: sf(1.2),
+                radiusY: sf(1.2),
+            },
+            gb,
+            sf(1.4),
+            stroke_round,
+        );
+    }
+    state.hit_rects.push(HitRect {
+        rect: set_rect,
+        action: HitAction::Settings,
+    });
+
+    // Window Caption Buttons (-, [], X) on top-right
+    let cap_w = s(44);
+    let cap_h = toolbar_h - 1;
+    let cap_actions = [
+        (client.right - cap_w * 3, HitAction::WinMinimize),
+        (client.right - cap_w * 2, HitAction::WinMaximize),
+        (client.right - cap_w, HitAction::WinClose),
+    ];
+    for (cx0, act) in cap_actions {
+        let cr = RECT {
+            left: cx0,
+            top: 0,
+            right: cx0 + cap_w,
+            bottom: cap_h,
+        };
+        if state.hover_action == act {
+            let bg = if act == HitAction::WinClose {
+                &b_close_hover
+            } else {
+                &b_hover
+            };
+            unsafe {
+                target.FillRectangle(&rect_f(cr), bg);
+            }
+        }
+        let mx = (cr.left + cr.right) as f32 * 0.5;
+        let my = (cr.top + cr.bottom) as f32 * 0.5;
+        let fg = if state.hover_action == act {
+            &b_text
+        } else {
+            &b_muted
+        };
+        unsafe {
+            match act {
+                HitAction::WinMinimize => {
+                    target.DrawLine(
+                        pt(mx - sf(5.0), my),
+                        pt(mx + sf(5.0), my),
+                        fg,
+                        1.2,
+                        stroke_round,
+                    );
+                }
+                HitAction::WinMaximize => {
+                    let bx = D2D_RECT_F {
+                        left: mx - sf(4.5),
+                        top: my - sf(4.5),
+                        right: mx + sf(4.5),
+                        bottom: my + sf(4.5),
+                    };
+                    target.DrawRectangle(&bx, fg, 1.2, stroke_round);
+                }
+                HitAction::WinClose => {
+                    target.DrawLine(
+                        pt(mx - sf(4.5), my - sf(4.5)),
+                        pt(mx + sf(4.5), my + sf(4.5)),
+                        fg,
+                        1.3,
+                        stroke_round,
+                    );
+                    target.DrawLine(
+                        pt(mx + sf(4.5), my - sf(4.5)),
+                        pt(mx - sf(4.5), my + sf(4.5)),
+                        fg,
+                        1.3,
+                        stroke_round,
+                    );
+                }
+                _ => {}
+            }
+        }
+        state.hit_rects.push(HitRect {
+            rect: cr,
+            action: act,
+        });
+    }
+
+    // 4. Vertical Tabs Sidebar
     if state.sidebar_visible && sidebar_w > 0 {
-        let sb_rect = RECT {
-            left: 0,
-            top: toolbar_h,
-            right: sidebar_w,
-            bottom: client.bottom,
+        let sb_rect = D2D_RECT_F {
+            left: 0.0,
+            top: toolbar_h as f32,
+            right: sidebar_w as f32,
+            bottom: client.bottom as f32,
         };
-        fill_solid(mem_dc, sb_rect, COL_CHROME_BG);
-        fill_solid(
-            mem_dc,
-            RECT {
-                left: sidebar_w - 1,
-                top: toolbar_h,
-                right: sidebar_w,
-                bottom: client.bottom,
-            },
-            COL_BORDER,
-        );
+        unsafe {
+            target.FillRectangle(&sb_rect, &b_sidebar);
+            target.DrawLine(
+                pt(sidebar_w as f32 - 0.5, toolbar_h as f32),
+                pt(sidebar_w as f32 - 0.5, client.bottom as f32),
+                &b_border,
+                1.0,
+                stroke_round,
+            );
+        }
 
-        let top_bar_y = toolbar_h + scale(7, dpi);
-        let top_btn_h = scale(28, dpi);
-        draw_button(
-            mem_dc,
-            state,
-            RECT {
-                left: scale(10, dpi),
-                top: top_bar_y,
-                right: scale(114, dpi),
-                bottom: top_bar_y + top_btn_h,
-            },
-            "+ New Tab",
-            HitAction::NewTab,
-            COL_ACCENT,
-        );
-        draw_button(
-            mem_dc,
-            state,
-            RECT {
-                left: scale(122, dpi),
-                top: top_bar_y,
-                right: sidebar_w - scale(10, dpi),
-                bottom: top_bar_y + top_btn_h,
-            },
-            "+ Private",
-            HitAction::NewPrivateTab,
-            0x00F7_55A8,
-        );
-
-        // Snapshot tabs for painting
-        let (tabs_snapshot, active_id, total_blocked, total_ram, container_colors) = {
-            let rt = state.runtime.borrow();
-            let colors: Vec<(u32, u32)> = rt
-                .tabs
-                .containers()
-                .iter()
-                .map(|c| (c.id, rgb_to_colorref(c.accent_rgb)))
-                .collect();
-            (
-                rt.tabs.tabs().to_vec(),
-                rt.tabs.active_tab_id(),
-                rt.adblock.blocked_count(),
-                rt.tabs.total_estimated_ram_mib(),
-                colors,
-            )
+        // Top action pills: + New Tab and + Private
+        let top_y = toolbar_h + s(9);
+        let top_h = s(30);
+        let nt_rect = RECT {
+            left: s(10),
+            top: top_y,
+            right: sidebar_w - s(92),
+            bottom: top_y + top_h,
         };
+        let nt_rr = rounded_f(nt_rect, sf(9.0));
+        unsafe {
+            target.FillRoundedRectangle(
+                &nt_rr,
+                if state.hover_action == HitAction::NewTab {
+                    &b_hover
+                } else {
+                    &b_accent_bg
+                },
+            );
+        }
+        draw_d2d_text(
+            &target,
+            &state.d2d.fmt_center,
+            "+  New Tab",
+            nt_rect,
+            &b_accent,
+        );
+        state.hit_rects.push(HitRect {
+            rect: nt_rect,
+            action: HitAction::NewTab,
+        });
 
-        let list_top = toolbar_h + scale(BASE_SIDEBAR_TOP_H, dpi);
-        let footer_top = (client.bottom - scale(BASE_SIDEBAR_FOOTER_H, dpi)).max(list_top);
-        let row_h = scale(BASE_TAB_ROW_H, dpi);
+        let pv_rect = RECT {
+            left: nt_rect.right + s(6),
+            top: top_y,
+            right: sidebar_w - s(10),
+            bottom: top_y + top_h,
+        };
+        let pv_rr = rounded_f(pv_rect, sf(9.0));
+        unsafe {
+            target.FillRoundedRectangle(
+                &pv_rr,
+                if state.hover_action == HitAction::NewPrivateTab {
+                    &b_hover
+                } else {
+                    &b_purple_bg
+                },
+            );
+        }
+        draw_d2d_text(
+            &target,
+            &state.d2d.fmt_center,
+            "Private",
+            pv_rect,
+            &b_purple,
+        );
+        state.hit_rects.push(HitRect {
+            rect: pv_rect,
+            action: HitAction::NewPrivateTab,
+        });
+
+        // Tab cards list
+        let list_top = toolbar_h + s(BASE_SIDEBAR_TOP_H);
+        let footer_top = (client.bottom - s(BASE_SIDEBAR_FOOTER_H)).max(list_top);
+        let row_h = s(BASE_TAB_ROW_H);
 
         for (i, tab) in tabs_snapshot.iter().enumerate() {
             let y0 = list_top + (i as i32) * row_h;
-            let y1 = y0 + row_h - scale(4, dpi);
+            let y1 = y0 + row_h - s(4);
             if y1 > footer_top {
                 break;
             }
             let row_rect = RECT {
-                left: scale(8, dpi),
+                left: s(10),
                 top: y0,
-                right: sidebar_w - scale(8, dpi),
+                right: sidebar_w - s(10),
                 bottom: y1,
             };
             let is_active = Some(tab.id) == active_id;
             let is_hover = state.hover_action == HitAction::ActivateTab(tab.id)
                 || state.hover_action == HitAction::CloseTab(tab.id);
-            let bg = if is_active {
-                COL_SURFACE_HOVER
-            } else if is_hover {
-                COL_SURFACE
-            } else {
-                COL_CHROME_BG
-            };
-            fill_solid(mem_dc, row_rect, bg);
-            if is_active {
-                draw_border(mem_dc, row_rect, COL_BORDER);
+            let row_rr = rounded_f(row_rect, sf(9.0));
+
+            unsafe {
+                if is_active {
+                    target.FillRoundedRectangle(&row_rr, &b_card);
+                    target.DrawRoundedRectangle(&row_rr, &b_border, 1.0, stroke_round);
+                } else if is_hover {
+                    target.FillRoundedRectangle(&row_rr, &b_hover);
+                }
             }
 
-            let accent = container_colors
+            let c_hex = container_colors
                 .iter()
                 .find(|(cid, _)| *cid == tab.container_id)
                 .map(|(_, c)| *c)
-                .unwrap_or(COL_ACCENT);
-            fill_solid(
-                mem_dc,
-                RECT {
-                    left: row_rect.left,
-                    top: row_rect.top + 3,
-                    right: row_rect.left + scale(4, dpi),
-                    bottom: row_rect.bottom - 3,
-                },
-                accent,
+                .unwrap_or(0x38BDF8);
+            let b_tab_accent = make_brush(&target, c_hex, 1.0).unwrap();
+            let b_tab_tint = make_brush(&target, c_hex, 0.16).unwrap();
+
+            // Left container accent bar inside active tab
+            if is_active {
+                let bar = RECT {
+                    left: row_rect.left + s(3),
+                    top: row_rect.top + s(7),
+                    right: row_rect.left + s(6),
+                    bottom: row_rect.bottom - s(7),
+                };
+                unsafe {
+                    target.FillRoundedRectangle(&rounded_f(bar, sf(1.5)), &b_tab_accent);
+                }
+            }
+
+            // Rounded monogram badge
+            let badge_sz = s(20);
+            let badge_y = (row_rect.top + row_rect.bottom - badge_sz) / 2;
+            let badge_rect = RECT {
+                left: row_rect.left + s(10),
+                top: badge_y,
+                right: row_rect.left + s(10) + badge_sz,
+                bottom: badge_y + badge_sz,
+            };
+            unsafe {
+                target.FillRoundedRectangle(&rounded_f(badge_rect, sf(6.0)), &b_tab_tint);
+            }
+            let mono = tab
+                .title
+                .chars()
+                .next()
+                .unwrap_or('Q')
+                .to_ascii_uppercase()
+                .to_string();
+            draw_d2d_text(
+                &target,
+                &state.d2d.fmt_center,
+                &mono,
+                badge_rect,
+                &b_tab_accent,
             );
 
             state.hit_rects.push(HitRect {
@@ -1276,156 +1972,117 @@ fn paint_chrome(state: &mut BrowserWindowState) {
                 action: HitAction::ActivateTab(tab.id),
             });
 
-            let close_w = scale(22, dpi);
+            // Close button [x]
             let close_rect = RECT {
-                left: row_rect.right - close_w - 2,
-                top: row_rect.top + 2,
-                right: row_rect.right - 2,
-                bottom: row_rect.bottom - 2,
+                left: row_rect.right - s(24),
+                top: row_rect.top + s(6),
+                right: row_rect.right - s(4),
+                bottom: row_rect.bottom - s(6),
             };
             state.hit_rects.push(HitRect {
                 rect: close_rect,
                 action: HitAction::CloseTab(tab.id),
             });
 
-            let prefix = match (tab.pinned, tab.lifecycle) {
-                (true, _) => "[P] ",
-                (false, TabLifecycle::Hibernated) => "[Z] ",
+            let tag = match (tab.pinned, tab.lifecycle) {
+                (true, _) => "PIN · ",
+                (false, TabLifecycle::Hibernated) => "ZZZ · ",
                 _ => "",
             };
-            let label = format!("{prefix}{}", tab.title);
+            let title_label = format!("{tag}{}", tab.title);
             let text_rect = RECT {
-                left: row_rect.left + scale(10, dpi),
+                left: badge_rect.right + s(8),
                 top: row_rect.top,
-                right: close_rect.left - 2,
+                right: close_rect.left - s(2),
                 bottom: row_rect.bottom,
             };
-            let txt_col = if tab.lifecycle == TabLifecycle::Hibernated {
-                COL_MUTED
-            } else {
-                COL_TEXT
-            };
-            draw_text(
-                mem_dc,
+            draw_d2d_text(
+                &target,
                 if is_active {
-                    state.font_bold
+                    &state.d2d.fmt_bold
                 } else {
-                    state.font_ui
+                    &state.d2d.fmt_ui
                 },
-                &label,
+                &title_label,
                 text_rect,
-                txt_col,
+                if tab.lifecycle == TabLifecycle::Hibernated {
+                    &b_muted
+                } else {
+                    &b_text
+                },
             );
-            draw_text(mem_dc, state.font_ui, "×", close_rect, COL_MUTED);
+
+            if is_active || is_hover {
+                let x_cx = (close_rect.left + close_rect.right) as f32 * 0.5;
+                let x_cy = (close_rect.top + close_rect.bottom) as f32 * 0.5;
+                let x_brush = if state.hover_action == HitAction::CloseTab(tab.id) {
+                    &b_text
+                } else {
+                    &b_muted
+                };
+                unsafe {
+                    target.DrawLine(
+                        pt(x_cx - sf(3.2), x_cy - sf(3.2)),
+                        pt(x_cx + sf(3.2), x_cy + sf(3.2)),
+                        x_brush,
+                        1.2,
+                        stroke_round,
+                    );
+                    target.DrawLine(
+                        pt(x_cx + sf(3.2), x_cy - sf(3.2)),
+                        pt(x_cx - sf(3.2), x_cy + sf(3.2)),
+                        x_brush,
+                        1.2,
+                        stroke_round,
+                    );
+                }
+            }
         }
 
-        // Sidebar footer
-        let footer_rect = RECT {
-            left: 0,
-            top: footer_top,
-            right: sidebar_w - 1,
-            bottom: client.bottom,
+        // Bottom status capsule
+        let status_card = RECT {
+            left: s(10),
+            top: footer_top + s(4),
+            right: sidebar_w - s(10),
+            bottom: client.bottom - s(8),
         };
-        fill_solid(mem_dc, footer_rect, COL_BG_DARK);
-        fill_solid(
-            mem_dc,
-            RECT {
-                left: 0,
-                top: footer_top,
-                right: sidebar_w - 1,
-                bottom: footer_top + 1,
-            },
-            COL_BORDER,
-        );
-        let footer_text = format!("Blocked: {total_blocked}  |  ~{total_ram} MB");
-        draw_text(
-            mem_dc,
-            state.font_ui,
+        unsafe {
+            target.FillRoundedRectangle(&rounded_f(status_card, sf(9.0)), &b_surface);
+            target.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: pt(
+                        status_card.left as f32 + sf(12.0),
+                        (status_card.top + status_card.bottom) as f32 * 0.5,
+                    ),
+                    radiusX: sf(3.5),
+                    radiusY: sf(3.5),
+                },
+                &b_green,
+            );
+        }
+        let footer_text = format!("Blocked: {total_blocked}  ·  ~{total_ram} MB");
+        draw_d2d_text(
+            &target,
+            &state.d2d.fmt_small,
             &footer_text,
             RECT {
-                left: scale(10, dpi),
-                top: footer_top,
-                right: sidebar_w - scale(8, dpi),
-                bottom: client.bottom,
+                left: status_card.left + s(21),
+                top: status_card.top,
+                right: status_card.right - s(8),
+                bottom: status_card.bottom,
             },
-            COL_MUTED,
+            &b_muted,
         );
     }
 
+    let end_res = unsafe { target.EndDraw(None, None) };
+    if end_res.is_err() {
+        state.d2d.target = None;
+    }
+
     unsafe {
-        let _ = BitBlt(hdc, 0, 0, w, h, Some(mem_dc), 0, 0, SRCCOPY);
-        SelectObject(mem_dc, old_bmp);
-        let _ = DeleteObject(HGDIOBJ(mem_bmp.0));
-        let _ = DeleteDC(mem_dc);
         let _ = EndPaint(state.hwnd, &ps);
     }
-}
-
-fn draw_button(
-    hdc: HDC,
-    state: &mut BrowserWindowState,
-    rect: RECT,
-    label: &str,
-    action: HitAction,
-    text_color: u32,
-) {
-    let hovered = state.hover_action == action;
-    fill_solid(
-        hdc,
-        rect,
-        if hovered {
-            COL_SURFACE_HOVER
-        } else {
-            COL_SURFACE
-        },
-    );
-    draw_border(hdc, rect, COL_BORDER);
-    let pad_rect = RECT {
-        left: rect.left + 6,
-        top: rect.top,
-        right: rect.right - 4,
-        bottom: rect.bottom,
-    };
-    draw_text(hdc, state.font_ui, label, pad_rect, text_color);
-    state.hit_rects.push(HitRect { rect, action });
-}
-
-fn fill_solid(hdc: HDC, rect: RECT, color: u32) {
-    unsafe {
-        let brush = CreateSolidBrush(COLORREF(color));
-        FillRect(hdc, &rect, brush);
-        let _ = DeleteObject(HGDIOBJ(brush.0));
-    }
-}
-
-fn draw_border(hdc: HDC, rect: RECT, color: u32) {
-    unsafe {
-        let brush = CreateSolidBrush(COLORREF(color));
-        FrameRect(hdc, &rect, brush);
-        let _ = DeleteObject(HGDIOBJ(brush.0));
-    }
-}
-
-fn draw_text(hdc: HDC, font: HFONT, text: &str, mut rect: RECT, color: u32) {
-    let mut wide: Vec<u16> = text.encode_utf16().collect();
-    unsafe {
-        let old = SelectObject(hdc, HGDIOBJ(font.0));
-        SetTextColor(hdc, COLORREF(color));
-        let _ = DrawTextW(
-            hdc,
-            &mut wide,
-            &mut rect,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-        );
-        SelectObject(hdc, old);
-    }
-}
-
-fn rgb_to_colorref(rgb: u32) -> u32 {
-    let r = (rgb >> 16) & 0xFF;
-    let g = (rgb >> 8) & 0xFF;
-    let b = rgb & 0xFF;
-    (b << 16) | (g << 8) | r
 }
 
 fn extract_host_simple(url: &str) -> Option<&str> {
