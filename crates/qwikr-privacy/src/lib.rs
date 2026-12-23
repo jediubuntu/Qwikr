@@ -1,12 +1,49 @@
-//! Privacy enforcement policies for Qwikr.
+//! Privacy enforcement primitives for Qwikr.
 //!
 //! Combines strict zero-telemetry defaults, automatic HTTPS-Only upgrades,
-//! tracking parameter stripping, and Firefox-style partitioned storage keys.
+//! tracking parameter stripping, Omnibox search routing, and partitioned storage keys.
 
 use std::collections::HashSet;
 
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+/// Built-in privacy-respecting and general search engines selectable in Qwikr.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SearchEngine {
+    #[default]
+    DuckDuckGo,
+    BraveSearch,
+    Startpage,
+    Google,
+}
+
+impl SearchEngine {
+    /// Returns a human-readable display name.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::DuckDuckGo => "DuckDuckGo",
+            Self::BraveSearch => "Brave Search",
+            Self::Startpage => "Startpage",
+            Self::Google => "Google",
+        }
+    }
+
+    /// Formats a search URL with percent-encoded query terms.
+    pub fn search_url(self, query: &str) -> String {
+        let encoded: String =
+            url::form_urlencoded::byte_serialize(query.trim().as_bytes()).collect();
+        match self {
+            Self::DuckDuckGo => format!("https://duckduckgo.com/?q={encoded}"),
+            Self::BraveSearch => format!("https://search.brave.com/search?q={encoded}"),
+            Self::Startpage => format!("https://www.startpage.com/do/search?q={encoded}"),
+            Self::Google => format!("https://www.google.com/search?q={encoded}"),
+        }
+    }
+}
+
 /// Global privacy configuration with strict out-of-the-box defaults.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrivacyConfig {
     pub https_only: bool,
     pub strip_tracking_params: bool,
@@ -91,12 +128,53 @@ impl PrivacyGuard {
         &self.config
     }
 
+    /// Resolves raw Omnibox text into either a direct URL (internal `qwikr://`, `http(s)://`, or domain)
+    /// or a privacy-respecting search URL, then applies HTTPS upgrade + query parameter stripping.
+    pub fn resolve_omnibox_input(&self, input: &str, engine: SearchEngine) -> SanitizedUrl {
+        let trimmed = input.trim();
+        if trimmed.is_empty() {
+            return SanitizedUrl {
+                url: String::from("qwikr://newtab"),
+                upgraded_to_https: false,
+                stripped_param_count: 0,
+            };
+        }
+
+        if trimmed.starts_with("qwikr://") || trimmed.starts_with("about:") {
+            return SanitizedUrl {
+                url: trimmed.to_string(),
+                upgraded_to_https: false,
+                stripped_param_count: 0,
+            };
+        }
+
+        if looks_like_url(trimmed) {
+            self.prepare_navigation_url(trimmed)
+        } else {
+            SanitizedUrl {
+                url: engine.search_url(trimmed),
+                upgraded_to_https: false,
+                stripped_param_count: 0,
+            }
+        }
+    }
+
     /// Sanitizes an input URL by upgrading `http://` to `https://` (when appropriate)
     /// and stripping known cross-site tracking query parameters.
     pub fn prepare_navigation_url(&self, raw_url: &str) -> SanitizedUrl {
         let trimmed = raw_url.trim();
+        if trimmed.starts_with("qwikr://") || trimmed.starts_with("about:") {
+            return SanitizedUrl {
+                url: trimmed.to_string(),
+                upgraded_to_https: false,
+                stripped_param_count: 0,
+            };
+        }
+
         let (mut current, upgraded_to_https) = if self.config.https_only {
             upgrade_scheme_if_needed(trimmed)
+        } else if !trimmed.contains("://") {
+            (format!("https://{trimmed}"), true)
         } else {
             (trimmed.to_string(), false)
         };
@@ -113,6 +191,27 @@ impl PrivacyGuard {
             upgraded_to_https,
             stripped_param_count,
         }
+    }
+
+    /// Generates an anti-tracking / GPC JavaScript shim injected at document creation.
+    pub fn document_privacy_script(&self) -> String {
+        let mut script = String::from("(function(){'use strict';");
+        if self.config.send_global_privacy_control {
+            script.push_str(
+                "try{Object.defineProperty(Navigator.prototype,'globalPrivacyControl',{get:()=>true,configurable:true});\
+                 Object.defineProperty(Navigator.prototype,'doNotTrack',{get:()=>'1',configurable:true});}catch(_){}",
+            );
+        }
+        if self.config.randomize_fingerprint_surfaces {
+            script.push_str(
+                "try{if(navigator.sendBeacon){const orig=navigator.sendBeacon.bind(navigator);\
+                 navigator.sendBeacon=function(u,d){const s=String(u||'').toLowerCase();\
+                 if(s.includes('analytics')||s.includes('doubleclick')||s.includes('telemetry')||s.includes('pixel'))return true;\
+                 return orig(u,d);};}}catch(_){}",
+            );
+        }
+        script.push_str("})();");
+        script
     }
 
     fn strip_tracking_query_params(&self, url: &str) -> (String, usize) {
@@ -155,6 +254,17 @@ impl PrivacyGuard {
     }
 }
 
+fn looks_like_url(input: &str) -> bool {
+    if input.contains(' ') {
+        return false;
+    }
+    if input.starts_with("http://") || input.starts_with("https://") {
+        return Url::parse(input).is_ok();
+    }
+    let host = extract_host(input);
+    is_local_exempt_host(host) || (host.contains('.') && !host.ends_with('.'))
+}
+
 fn upgrade_scheme_if_needed(url: &str) -> (String, bool) {
     let lower = url.to_ascii_lowercase();
     if let Some(rest) = lower.strip_prefix("http://") {
@@ -166,7 +276,7 @@ fn upgrade_scheme_if_needed(url: &str) -> (String, bool) {
         return (format!("https://{suffix}"), true);
     }
 
-    if !url.contains("://") && !url.starts_with("about:") {
+    if !url.contains("://") && !url.starts_with("about:") && !url.starts_with("qwikr:") {
         let host = extract_host(&lower);
         let scheme = if is_local_exempt_host(host) {
             "http"
@@ -180,10 +290,17 @@ fn upgrade_scheme_if_needed(url: &str) -> (String, bool) {
 }
 
 fn extract_host(authority_and_path: &str) -> &str {
-    let authority = authority_and_path.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority_and_path
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("");
     let host_port = authority.rsplit('@').next().unwrap_or(authority);
     if host_port.starts_with('[') {
-        host_port.split(']').next().unwrap_or(host_port).trim_start_matches('[')
+        host_port
+            .split(']')
+            .next()
+            .unwrap_or(host_port)
+            .trim_start_matches('[')
     } else {
         host_port.split(':').next().unwrap_or(host_port)
     }
@@ -198,20 +315,8 @@ fn is_local_exempt_host(host: &str) -> bool {
 }
 
 const TRACKING_QUERY_PARAMS: &[&str] = &[
-    "fbclid",
-    "gclid",
-    "dclid",
-    "msclkid",
-    "mc_cid",
-    "mc_eid",
-    "igshid",
-    "yclid",
-    "_hsenc",
-    "_hsmi",
-    "mkt_tok",
-    "vero_id",
-    "ref_src",
-    "si",
+    "fbclid", "gclid", "dclid", "msclkid", "mc_cid", "mc_eid", "igshid", "yclid", "_hsenc",
+    "_hsmi", "mkt_tok", "vero_id", "ref_src", "si",
 ];
 
 #[cfg(test)]
@@ -246,6 +351,20 @@ mod tests {
         );
         assert_eq!(res.url, "https://example.com/search?q=rust+browser#top");
         assert_eq!(res.stripped_param_count, 2);
+    }
+
+    #[test]
+    fn resolves_omnibox_urls_and_search_queries() {
+        let guard = PrivacyGuard::default();
+        let search =
+            guard.resolve_omnibox_input("lightweight rust browser", SearchEngine::BraveSearch);
+        assert_eq!(
+            search.url,
+            "https://search.brave.com/search?q=lightweight+rust+browser"
+        );
+
+        let direct = guard.resolve_omnibox_input("rust-lang.org", SearchEngine::DuckDuckGo);
+        assert_eq!(direct.url, "https://rust-lang.org");
     }
 
     #[test]

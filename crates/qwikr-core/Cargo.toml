@@ -3,12 +3,14 @@ name = "qwikr-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Core browser architecture for Qwikr: vertical tabs, containers, tab hibernation, and BrowserEngine trait."
+description = "Core browser architecture for Qwikr: vertical tabs, containers, persistence, hibernation, and BrowserEngine trait."
 
 [dependencies]
 qwikr-adblock = { path = "../qwikr-adblock" }
 qwikr-privacy = { path = "../qwikr-privacy" }
 qwikr-windows = { path = "../qwikr-windows" }
+serde = { workspace = true }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

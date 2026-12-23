@@ -1,48 +1,54 @@
 # Qwikr
 
-**Qwikr** is a Windows 10 & Windows 11 native, lightweight, privacy-first web browser written in Rust. It combines the strongest architectural ideas from **Chrome**, **Firefox**, **Brave**, and **Lightpanda**—without telemetry, ad bloat, crypto wallets, or forced AI sidebars.
+**Qwikr** is a native **Windows 10 & Windows 11** lightweight, privacy-first web browser written in Rust (~2.9 MB release binary). It combines the strongest architectural ideas from **Chrome**, **Firefox**, **Brave**, and **Lightpanda**—without telemetry, ad bloat, crypto wallets, or forced AI sidebars.
 
-## Core Design Pillars
+## Key Features (Shipped in v0.2.0)
 
-| Pillar | Inspiration | Qwikr Implementation |
-| :--- | :--- | :--- |
-| **Zero Ads & Trackers by Default** | Brave (`adblock-rust`) | Built-in network-layer filtering before fetch/parse, immune to extension limits (MV3). |
-| **True Container & Cookie Isolation** | Firefox (Total Cookie Protection + Containers) | Per-container, per-top-site storage & cookie partitioning (`(ContainerId, eTLD+1)`). |
-| **Low RAM & Battery Efficiency** | Chrome (Memory/Energy Saver) + Firefox (Fission pool caps) | Inactive tab hibernation/discarding + Windows 10/11 EcoQoS throttling. |
-| **Windows 10/11 Security Hardening** | Chrome & Firefox OS Sandboxing | Windows Job Objects, AppContainer isolation boundaries, and HTTPS-Only upgrades. |
-| **Ruthless Minimalism** | Lightpanda | Zero telemetry, zero background updaters, zero crypto/AI UI clutter, minimal footprint. |
+| Feature | Implementation |
+| :--- | :--- |
+| **Zero Ads & Trackers by Default** | Brave's **`adblock-rust`** (`adblock 0.13`) wired directly into `ICoreWebView2::add_WebResourceRequested` before network fetch + cosmetic CSS element hiding + per-host Shields toggle (`Shield: N` pill). |
+| **Privacy & HTTPS-Only** | Automatic `http://` to `https://` upgrades, tracking query-parameter stripping (`utm_*`, `fbclid`, `gclid`, etc.), `GlobalPrivacyControl` + `sendBeacon` tracker shim, and **0 telemetry**. |
+| **Multi-Account Containers** | Isolated `Personal`, `Work`, `Shopping`, and ephemeral `Private` containers—each backed by its own isolated `CoreWebView2Environment` profile directory (`Private` cleans up on exit). |
+| **Vertical Tabs & Hibernation** | Native dark-mode Win32 vertical tab sidebar (`Ctrl+B`), pinned tab protection, right-click context menu, and automatic idle tab hibernation (`ICoreWebView2Controller::Close()` + `SetProcessWorkingSetSizeEx`). |
+| **Windows 10/11 OS Hardening** | Native `JobGuard` (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), Windows EcoQoS (`PROCESS_POWER_THROTTLING_EXECUTION_SPEED`), Per-Monitor V2 DPI manifest, and DWM dark title bar. |
+| **Zero-Network Built-In Pages** | `qwikr://newtab`, `qwikr://shields`, and `qwikr://settings` (interactive local search engine selector: DuckDuckGo, Brave Search, Startpage, Google) + local bookmarks & session restore. |
 
-## Dual-Engine Strategy for Windows
+## Keyboard Shortcuts
 
-Qwikr separates the browser shell, privacy engine, and tab lifecycle (`qwikr-core`, `qwikr-adblock`, `qwikr-privacy`, `qwikr-windows`) behind a clean `BrowserEngine` abstraction:
-
-1. **Windows Daily-Driver Engine (`WebView2`, default target):** Tiny Rust Win32/`winit` shell over Windows 10/11's built-in Evergreen WebView2 runtime with native adblock interception, strict privacy flags, and container isolation—giving instant startup, D3D12 acceleration, and 100% web compatibility.
-2. **Independent Pure-Rust Engine (`Servo`, opt-in target):** Pluggable integration for the `servo` crate (`WebRender`, `Stylo`, `wgpu`/D3D12) for zero-Chromium independence as Servo compatibility matures.
+- `Ctrl+T` — New tab & focus address bar
+- `Ctrl+Shift+P` / `Ctrl+Shift+N` — New ephemeral Private tab
+- `Ctrl+W` — Close current tab
+- `Ctrl+L` — Focus address bar
+- `Ctrl+R` / `F5` — Reload current tab
+- `Ctrl+B` — Toggle vertical tabs sidebar
+- `Ctrl+D` — Bookmark / unbookmark current page
+- `Ctrl+Tab` / `Ctrl+Shift+Tab` — Switch tabs
+- `Alt+Left` / `Alt+Right` — Back / Forward
 
 ## Workspace Layout
 
 ```text
 crates/
-├── qwikr-core/      # Tab lifecycle, hibernation, vertical tabs, containers, BrowserEngine trait
-├── qwikr-adblock/   # Fast domain/filter-rule blocker + EasyList-style matching
-├── qwikr-privacy/   # HTTPS-Only upgrades, tracking query-param stripper, cookie partition keys
-├── qwikr-windows/   # Windows 10/11 Job Objects, AppContainer, EcoQoS & backend hardening profiles
-└── qwikr-app/       # Qwikr application entrypoint & diagnostics runner
+├── qwikr-core/      # Tab lifecycle, hibernation, vertical tabs, containers, persistence, internal pages
+├── qwikr-adblock/   # Native ad, tracker, and cosmetic CSS engine backed by adblock-rust
+├── qwikr-privacy/   # HTTPS-Only upgrades, query tracking stripper, omnibox routing, GPC script
+├── qwikr-windows/   # Windows 10/11 Job Objects, EcoQoS, working-set trim, DWM dark mode & WebView2 flags
+└── qwikr-app/       # Native Win32 dark-mode shell + WebView2 multi-tab host (qwikr.exe)
 ```
 
-## Windows 10 & 11 Setup
+## Build & Run on Windows 10 / 11
 
-Run the bootstrap script (configures `RUSTUP_HOME` and `CARGO_HOME` onto `R:\` by default to keep `C:\` clean):
+1. Run the bootstrap script (configures `RUSTUP_HOME` and `CARGO_HOME` onto `R:\` by default to keep `C:\` free):
+   ```powershell
+   .\scripts\setup-windows.ps1 -ToolDrive R -InstallRustup
+   ```
+2. Build, test, and launch Qwikr:
+   ```powershell
+   cargo test --workspace
+   cargo build --release
+   .\target\release\qwikr.exe
+   ```
 
-```powershell
-.\scripts\setup-windows.ps1 -ToolDrive R
-```
+Drop any custom EasyList/EasyPrivacy `.txt` filter lists into `%LOCALAPPDATA%\Qwikr\filters\` to load them automatically on startup.
 
-Then build and run tests:
-
-```powershell
-cargo test --workspace
-cargo run -p qwikr-app
-```
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ROADMAP.md](docs/ROADMAP.md) for technical details.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ROADMAP.md](docs/ROADMAP.md) for architecture details and the Phase 4 pure-Rust `Servo` backend roadmap.

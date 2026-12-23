@@ -1,7 +1,8 @@
-//! Windows 10 and Windows 11 OS integration profiles for Qwikr.
+//! Windows 10 and Windows 11 OS integration for Qwikr.
 //!
-//! Defines AppContainer/Job-Object sandboxing boundaries, EcoQoS background
-//! throttling settings, and hardened arguments for the WebView2 and Servo backends.
+//! Provides Job Object lifecycle containment, EcoQoS efficiency throttling,
+//! process working-set trimming, Per-Monitor V2 DPI awareness, DWM dark mode,
+//! and hardened Chromium/WebView2 & Servo runtime flags.
 
 /// Minimum supported Windows build baseline (Windows 10 1809+ / Windows 11).
 pub const MIN_WINDOWS_BUILD: u32 = 17763;
@@ -68,6 +69,11 @@ impl WindowsHardeningProfile {
         args
     }
 
+    /// Joins hardened WebView2 CLI flags into a single argument string.
+    pub fn webview2_args_string(&self) -> String {
+        self.webview2_browser_args().join(" ")
+    }
+
     /// Returns graphics/process configuration defaults for the pure-Rust Servo backend on Windows.
     pub fn servo_windows_args(&self) -> Vec<&'static str> {
         vec![
@@ -76,6 +82,206 @@ impl WindowsHardeningProfile {
         ]
     }
 }
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod win32 {
+    use std::ffi::c_void;
+    use std::mem::size_of;
+
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    use windows::Win32::System::Memory::{
+        SetProcessWorkingSetSizeEx, SETPROCESSWORKINGSETSIZEEX_FLAGS,
+    };
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, ProcessPowerThrottling, SetProcessInformation,
+        PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        PROCESS_POWER_THROTTLING_STATE, PROCESS_SET_INFORMATION, PROCESS_SET_QUOTA,
+        PROCESS_TERMINATE,
+    };
+    use windows::Win32::UI::HiDpi::{
+        SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    };
+
+    /// RAII wrapper around a Windows Job Object configured with `KILL_ON_JOB_CLOSE`.
+    pub struct JobGuard {
+        handle: HANDLE,
+    }
+
+    impl JobGuard {
+        /// Creates an anonymous Windows Job Object that terminates assigned child processes
+        /// if the parent browser process exits or crashes.
+        pub fn new_kill_on_close() -> Option<Self> {
+            // SAFETY: Passing null security attributes and name creates a private kernel job object.
+            let handle = unsafe { CreateJobObjectW(None, None) }.ok()?;
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+
+            // SAFETY: `info` is stack-allocated and matches `JobObjectExtendedLimitInformation`.
+            let ok = unsafe {
+                SetInformationJobObject(
+                    handle,
+                    JobObjectExtendedLimitInformation,
+                    (&raw const info).cast::<c_void>(),
+                    size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                )
+            };
+
+            if ok.is_err() {
+                // SAFETY: `handle` is valid and owned by this function on error.
+                unsafe {
+                    let _ = CloseHandle(handle);
+                }
+                return None;
+            }
+
+            Some(Self { handle })
+        }
+
+        /// Assigns an external process ID (e.g., WebView2 browser/renderer process) to this Job Object.
+        pub fn assign_pid(&self, pid: u32) -> bool {
+            if pid == 0 {
+                return false;
+            }
+            // SAFETY: Requests minimal rights needed to assign the PID to the Job Object.
+            let opened = unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, false, pid) };
+            let Ok(proc_handle) = opened else {
+                return false;
+            };
+            // SAFETY: Both `self.handle` and `proc_handle` are valid kernel handles.
+            let assigned = unsafe { AssignProcessToJobObject(self.handle, proc_handle) }.is_ok();
+            // SAFETY: Closes temporary process handle.
+            unsafe {
+                let _ = CloseHandle(proc_handle);
+            }
+            assigned
+        }
+    }
+
+    impl Drop for JobGuard {
+        fn drop(&mut self) {
+            if !self.handle.is_invalid() {
+                // SAFETY: Owned kernel job handle closed once on drop.
+                unsafe {
+                    let _ = CloseHandle(self.handle);
+                }
+            }
+        }
+    }
+
+    /// Enables Windows 10/11 Per-Monitor V2 DPI awareness before window creation.
+    pub fn enable_per_monitor_dpi() {
+        // SAFETY: Standard Win32 DPI initialization call.
+        unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        }
+    }
+
+    /// Enables dark mode title bar on Windows 10 (build 18985+) and Windows 11.
+    pub fn apply_dark_title_bar(hwnd: HWND) {
+        let dark: i32 = 1;
+        // SAFETY: `hwnd` is a valid window handle and `dark` is a 4-byte BOOL.
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                (&raw const dark).cast::<c_void>(),
+                size_of::<i32>() as u32,
+            );
+        }
+    }
+
+    /// Toggles Windows 10/11 EcoQoS (`PROCESS_POWER_THROTTLING_EXECUTION_SPEED`) for a PID.
+    pub fn set_process_eco_qos(pid: u32, enable: bool) -> bool {
+        let state = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            StateMask: if enable {
+                PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+            } else {
+                0
+            },
+        };
+
+        if pid == 0 {
+            // SAFETY: Applies to current process pseudo-handle.
+            return unsafe {
+                SetProcessInformation(
+                    GetCurrentProcess(),
+                    ProcessPowerThrottling,
+                    (&raw const state).cast::<c_void>(),
+                    size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+                )
+            }
+            .is_ok();
+        }
+
+        // SAFETY: Opens target PID with minimal `PROCESS_SET_INFORMATION`.
+        let opened = unsafe { OpenProcess(PROCESS_SET_INFORMATION, false, pid) };
+        let Ok(proc_handle) = opened else {
+            return false;
+        };
+        // SAFETY: `proc_handle` and `state` are valid.
+        let ok = unsafe {
+            SetProcessInformation(
+                proc_handle,
+                ProcessPowerThrottling,
+                (&raw const state).cast::<c_void>(),
+                size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+            )
+        }
+        .is_ok();
+        // SAFETY: Closes opened process handle.
+        unsafe {
+            let _ = CloseHandle(proc_handle);
+        }
+        ok
+    }
+
+    /// Requests the Windows Memory Manager to trim unused working-set pages for `pid` (0 = current).
+    pub fn trim_working_set(pid: u32) -> bool {
+        let (handle, owned) = if pid == 0 {
+            // SAFETY: Pseudo-handle does not need closing.
+            (unsafe { GetCurrentProcess() }, false)
+        } else {
+            // SAFETY: `PROCESS_SET_QUOTA` is required for `SetProcessWorkingSetSizeEx`.
+            let opened = unsafe { OpenProcess(PROCESS_SET_QUOTA, false, pid) };
+            let Ok(h) = opened else {
+                return false;
+            };
+            (h, true)
+        };
+
+        // SAFETY: Passing `usize::MAX` (`-1`) instructs Windows to empty the working set.
+        let ok = unsafe {
+            SetProcessWorkingSetSizeEx(
+                handle,
+                usize::MAX,
+                usize::MAX,
+                SETPROCESSWORKINGSETSIZEEX_FLAGS(0),
+            )
+        }
+        .is_ok();
+        if owned {
+            // SAFETY: Closes opened handle.
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+        }
+        ok
+    }
+}
+
+#[cfg(windows)]
+pub use win32::{
+    apply_dark_title_bar, enable_per_monitor_dpi, set_process_eco_qos, trim_working_set, JobGuard,
+};
 
 #[cfg(test)]
 mod tests {
@@ -96,5 +302,13 @@ mod tests {
         assert!(args.contains(&"--site-per-process"));
         assert!(args.contains(&"--disable-background-networking"));
         assert!(args.contains(&"--enable-features=UseEcoQoSForBackgroundProcess"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn job_object_and_working_set_trim_succeed_on_windows() {
+        let job = JobGuard::new_kill_on_close();
+        assert!(job.is_some());
+        assert!(trim_working_set(0));
     }
 }

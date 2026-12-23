@@ -9,15 +9,28 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MPL-2.0"
-repository = "https://github.com/jediubuntu/Qwikr"
-authors = ["jediubuntu"]
-description = "Qwikr: A fast, private, ad-free, lightweight Rust web browser built specifically for Windows 10 and Windows 11."
+
+[workspace.dependencies]
+adblock = "0.13.9"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+url = "2.5"
+webview2-com = "0.39.1"
+windows = "0.62"
+windows-core = "0.62"
 
 [workspace.lints.rust]
 unsafe_code = "warn"
 
 [workspace.lints.clippy]
 all = "warn"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

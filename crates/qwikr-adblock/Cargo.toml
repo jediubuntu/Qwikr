@@ -3,7 +3,10 @@ name = "qwikr-adblock"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Native network and pattern ad/tracker blocking engine for Qwikr."
+description = "Native ad, tracker, and cosmetic blocking engine for Qwikr powered by adblock-rust."
+
+[dependencies]
+adblock = { workspace = true }
 
 [lints]
 workspace = true

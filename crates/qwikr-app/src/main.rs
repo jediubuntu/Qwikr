@@ -1,11 +1,39 @@
-//! Qwikr entrypoint (Phase 1 runtime diagnostics & privacy/adblock pipeline check).
+//! Qwikr browser binary entrypoint for Windows 10 and Windows 11.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+#[cfg(windows)]
+mod ui;
+#[cfg(windows)]
+mod webview_host;
 
 use qwikr_adblock::ResourceKind;
 use qwikr_core::{EngineKind, NavigationDecision, QwikrRuntime};
 use qwikr_privacy::StoragePartitionKey;
 
 fn main() {
-    let mut runtime = QwikrRuntime::default();
+    let self_check = std::env::args().any(|arg| arg == "--self-check");
+    if self_check {
+        let code = run_self_check();
+        std::process::exit(code);
+    }
+
+    #[cfg(windows)]
+    {
+        let code = ui::run_browser_gui();
+        std::process::exit(code);
+    }
+
+    #[cfg(not(windows))]
+    {
+        let code = run_self_check();
+        std::process::exit(code);
+    }
+}
+
+fn run_self_check() -> i32 {
+    let temp_dir = std::env::temp_dir().join(format!("qwikr-selfcheck-{}", std::process::id()));
+    let mut runtime = QwikrRuntime::with_store(temp_dir.clone());
 
     println!(
         "Qwikr v{} (Windows 10/11 | Default Engine: {:?})",
@@ -13,10 +41,10 @@ fn main() {
         EngineKind::WebView2
     );
     println!(
-        "Privacy: telemetry={}, https_only={}, adblock_domains={}",
+        "Privacy: telemetry={}, https_only={}, rules={}",
         runtime.privacy.config().telemetry_enabled,
         runtime.privacy.config().https_only,
-        runtime.adblock.domain_rule_count()
+        runtime.adblock.rule_line_count()
     );
     println!(
         "Windows Hardening: app_container={}, eco_qos={}, job_kill_on_close={}",
@@ -25,20 +53,25 @@ fn main() {
         runtime.windows_profile.job_object_kill_on_close
     );
 
-    if let NavigationDecision::Proceed(sanitized) = runtime.evaluate_navigation(
-        "http://www.rust-lang.org/?utm_source=demo",
+    let clean = runtime.evaluate_navigation(
+        "http://www.rust-lang.org/?utm_source=selfcheck",
         None,
         ResourceKind::Document,
-    ) {
-        let tab_id = runtime.tabs.open_tab(&sanitized.url, 0, 100);
-        let partition = StoragePartitionKey::new(0, "www.rust-lang.org");
-        println!("Opened Tab #{tab_id} -> {} (partition: {:?})", sanitized.url, partition);
-    }
+    );
+    assert!(matches!(clean, NavigationDecision::Proceed(_)));
 
-    let tracker_check = runtime.evaluate_navigation(
+    let blocked = runtime.evaluate_navigation(
         "https://stats.g.doubleclick.net/collect",
         Some("https://www.rust-lang.org/"),
         ResourceKind::XmlHttpRequest,
     );
-    println!("Tracker check result: {tracker_check:?}");
+    assert!(matches!(blocked, NavigationDecision::Blocked { .. }));
+
+    let partition = StoragePartitionKey::new(0, "www.rust-lang.org");
+    assert_eq!(partition.top_level_site, "www.rust-lang.org");
+    assert!(runtime.render_internal_page("qwikr://newtab").is_some());
+
+    let _ = std::fs::remove_dir_all(temp_dir);
+    println!("Self-check passed.");
+    0
 }

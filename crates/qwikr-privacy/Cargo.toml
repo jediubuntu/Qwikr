@@ -5,5 +5,9 @@ edition.workspace = true
 license.workspace = true
 description = "Privacy enforcement primitives: HTTPS-Only upgrades, query tracking stripping, and container storage partitioning."
 
+[dependencies]
+serde = { workspace = true }
+url = { workspace = true }
+
 [lints]
 workspace = true
