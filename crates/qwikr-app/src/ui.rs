@@ -69,6 +69,7 @@ const WM_OMNIBOX_SUBMIT: u32 = WM_APP + 1;
 const WM_UI_SYNC: u32 = WM_APP + 2;
 const WM_OPEN_URL_TAB: u32 = WM_APP + 3;
 const WM_FILTERS_READY: u32 = WM_APP + 4;
+const WM_SHORTCUT: u32 = WM_APP + 5;
 const TIMER_HIBERNATE: usize = 1;
 
 const BASE_TABSTRIP_H: i32 = 40;
@@ -453,12 +454,18 @@ pub fn run_browser_gui() -> i32 {
         });
     });
 
+    let shortcut_cb = Rc::new(move |vk: u16, ctrl: bool, shift: bool, alt: bool| unsafe {
+        let mods = (ctrl as isize) | ((shift as isize) << 1) | ((alt as isize) << 2);
+        let _ = PostMessageW(Some(hwnd), WM_SHORTCUT, WPARAM(vk as usize), LPARAM(mods));
+    });
+
     let webview_host = WebViewHost::new(
         hwnd,
         runtime.clone(),
         ui_sync_cb,
         new_tab_cb,
         update_filters_cb,
+        shortcut_cb,
     );
     let dpi = unsafe { GetDpiForWindow(hwnd) as i32 }.max(96);
     let d2d = D2DResources::new(dpi).expect("Failed to initialize Direct2D/DirectWrite");
@@ -718,11 +725,23 @@ fn navigate_from_omnibox(state: &mut BrowserWindowState) {
         .map(|t| (t.id, t.container_id));
 
     if let Some((tab_id, container_id)) = active {
+        let display_url = if target_url.starts_with("qwikr://set-theme")
+            || target_url.starts_with("qwikr://set-search")
+        {
+            "qwikr://settings"
+        } else if target_url.starts_with("qwikr://update-filters") {
+            "qwikr://shields"
+        } else {
+            target_url.as_str()
+        };
+        if display_url != target_url {
+            state.last_omnibox_url.clear();
+        }
         state
             .runtime
             .borrow_mut()
             .tabs
-            .set_tab_url(tab_id, &target_url);
+            .set_tab_url(tab_id, display_url);
         WebViewHost::navigate_tab(&state.webview_host, tab_id, &target_url, container_id);
         sync_omnibox_and_title(state);
         unsafe {
@@ -744,6 +763,10 @@ fn sync_omnibox_and_title(state: &mut BrowserWindowState) {
     if theme != state.last_theme {
         state.last_theme = theme;
         apply_window_chrome(state.hwnd, theme == ThemeMode::Dark);
+        state.webview_host.borrow().apply_theme_to_all(theme);
+        unsafe {
+            let _ = InvalidateRect(Some(state.omnibox), None, true);
+        }
     }
 
     let win_title = HSTRING::from(format!("{title} - Qwikr"));
@@ -828,7 +851,17 @@ fn handle_global_shortcut(msg: &MSG, hwnd: HWND, state: &mut BrowserWindowState)
     let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
     let alt = unsafe { GetKeyState(VK_MENU.0 as i32) } < 0;
     let vk = msg.wParam.0 as u16;
+    dispatch_shortcut(state, hwnd, vk, ctrl, shift, alt)
+}
 
+fn dispatch_shortcut(
+    state: &mut BrowserWindowState,
+    hwnd: HWND,
+    vk: u16,
+    ctrl: bool,
+    shift: bool,
+    alt: bool,
+) -> bool {
     if ctrl && !alt {
         match vk {
             0x54 => {
@@ -858,7 +891,8 @@ fn handle_global_shortcut(msg: &MSG, hwnd: HWND, state: &mut BrowserWindowState)
                 return true;
             }
             0x52 => {
-                if let Some(tab) = state.runtime.borrow().tabs.active_tab().cloned() {
+                let tab = state.runtime.borrow().tabs.active_tab().cloned();
+                if let Some(tab) = tab {
                     state.webview_host.borrow().reload(tab.id, &tab.url);
                 }
                 return true;
@@ -914,21 +948,24 @@ fn handle_global_shortcut(msg: &MSG, hwnd: HWND, state: &mut BrowserWindowState)
     }
 
     if vk == VK_F5.0 {
-        if let Some(tab) = state.runtime.borrow().tabs.active_tab().cloned() {
+        let tab = state.runtime.borrow().tabs.active_tab().cloned();
+        if let Some(tab) = tab {
             state.webview_host.borrow().reload(tab.id, &tab.url);
         }
         return true;
     }
 
     if alt && vk == VK_LEFT.0 {
-        if let Some(id) = state.runtime.borrow().tabs.active_tab_id() {
+        let tab_id = state.runtime.borrow().tabs.active_tab_id();
+        if let Some(id) = tab_id {
             state.webview_host.borrow().go_back(id);
         }
         return true;
     }
 
     if alt && vk == VK_RIGHT.0 {
-        if let Some(id) = state.runtime.borrow().tabs.active_tab_id() {
+        let tab_id = state.runtime.borrow().tabs.active_tab_id();
+        if let Some(id) = tab_id {
             state.webview_host.borrow().go_forward(id);
         }
         return true;
@@ -978,6 +1015,7 @@ unsafe extern "system" fn omnibox_subclass_proc(
             }
             if msg == WM_SETFOCUS || msg == WM_KILLFOCUS {
                 unsafe {
+                    let _ = InvalidateRect(Some(hwnd), None, true);
                     let _ = InvalidateRect(Some(parent_hwnd), None, false);
                 }
             }
@@ -1127,12 +1165,22 @@ unsafe extern "system" fn main_wnd_proc(
                 .borrow_mut()
                 .adblock
                 .load_filter_directory(&filters_dir);
-            if let Some(tab) = state.runtime.borrow().tabs.active_tab().cloned() {
+            let tab = state.runtime.borrow().tabs.active_tab().cloned();
+            if let Some(tab) = tab {
                 state.webview_host.borrow().reload(tab.id, &tab.url);
             }
             unsafe {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
+            LRESULT(0)
+        }
+        WM_SHORTCUT => {
+            let vk = wparam.0 as u16;
+            let mods = lparam.0;
+            let ctrl = (mods & 1) != 0;
+            let shift = (mods & 2) != 0;
+            let alt = (mods & 4) != 0;
+            dispatch_shortcut(state, hwnd, vk, ctrl, shift, alt);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_HIBERNATE => {
@@ -1174,6 +1222,24 @@ unsafe extern "system" fn main_wnd_proc(
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
             let action = hit_test(&state.hit_rects, x, y);
+            if action == HitAction::None {
+                let mut client = RECT::default();
+                unsafe {
+                    let _ = GetClientRect(hwnd, &mut client);
+                }
+                let (pill_rect, _) = compute_omnibox_bounds(client.right, state.dpi);
+                if x >= pill_rect.left
+                    && x < pill_rect.right
+                    && y >= pill_rect.top
+                    && y < pill_rect.bottom
+                {
+                    unsafe {
+                        let _ = SetFocus(Some(state.omnibox));
+                        SendMessageW(state.omnibox, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+                    }
+                    return LRESULT(0);
+                }
+            }
             execute_hit_action(state, action);
             LRESULT(0)
         }
@@ -1251,22 +1317,26 @@ fn execute_hit_action(state: &mut BrowserWindowState, action: HitAction) {
             }
         }
         HitAction::Back => {
-            if let Some(id) = state.runtime.borrow().tabs.active_tab_id() {
+            let tab_id = state.runtime.borrow().tabs.active_tab_id();
+            if let Some(id) = tab_id {
                 state.webview_host.borrow().go_back(id);
             }
         }
         HitAction::Forward => {
-            if let Some(id) = state.runtime.borrow().tabs.active_tab_id() {
+            let tab_id = state.runtime.borrow().tabs.active_tab_id();
+            if let Some(id) = tab_id {
                 state.webview_host.borrow().go_forward(id);
             }
         }
         HitAction::Reload => {
-            if let Some(tab) = state.runtime.borrow().tabs.active_tab().cloned() {
+            let tab = state.runtime.borrow().tabs.active_tab().cloned();
+            if let Some(tab) = tab {
                 state.webview_host.borrow().reload(tab.id, &tab.url);
             }
         }
         HitAction::Bookmark => {
-            if let Some(tab) = state.runtime.borrow().tabs.active_tab().cloned() {
+            let tab = state.runtime.borrow().tabs.active_tab().cloned();
+            if let Some(tab) = tab {
                 state
                     .runtime
                     .borrow_mut()
@@ -1511,7 +1581,11 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
         } else {
             String::from("Paused")
         };
-        let c_profile = rt.tabs.container(state.active_container_id);
+        let display_cid = active
+            .filter(|t| t.container_id == 3)
+            .map(|t| t.container_id)
+            .unwrap_or(state.active_container_id);
+        let c_profile = rt.tabs.container(display_cid);
         let c_name = c_profile
             .map(|c| c.name.clone())
             .unwrap_or_else(|| String::from("Personal"));

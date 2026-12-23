@@ -11,31 +11,39 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use qwikr_adblock::ResourceKind;
-use qwikr_core::QwikrRuntime;
+use qwikr_core::{QwikrRuntime, ThemeMode};
 use qwikr_windows::{set_process_eco_qos, trim_working_set, JobGuard};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2Controller,
     ICoreWebView2Environment, ICoreWebView2EnvironmentOptions, ICoreWebView2Settings4,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
+    ICoreWebView2_13, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+    COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+    COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
 };
 use webview2_com::{
-    take_pwstr, CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
-    CreateCoreWebView2EnvironmentCompletedHandler, DocumentTitleChangedEventHandler,
-    NavigationCompletedEventHandler, NavigationStartingEventHandler,
-    NewWindowRequestedEventHandler, SourceChangedEventHandler, WebResourceRequestedEventHandler,
+    take_pwstr, AcceleratorKeyPressedEventHandler, CoreWebView2EnvironmentOptions,
+    CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
+    DocumentTitleChangedEventHandler, NavigationCompletedEventHandler,
+    NavigationStartingEventHandler, NewWindowRequestedEventHandler, SourceChangedEventHandler,
+    WebResourceRequestedEventHandler,
 };
 use windows::core::{w, Interface, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, VK_CONTROL, VK_F5, VK_LEFT, VK_MENU, VK_RIGHT, VK_SHIFT, VK_TAB,
+};
 
 /// Callback invoked whenever WebView2 state changes (title, URL, blocked count, new tab).
 pub type UiSyncCallback = Rc<dyn Fn()>;
 pub type NewTabCallback = Rc<dyn Fn(String)>;
 pub type UpdateFiltersCallback = Rc<dyn Fn()>;
+pub type ShortcutCallback = Rc<dyn Fn(u16, bool, bool, bool)>;
 
 struct LiveWebView {
     controller: ICoreWebView2Controller,
@@ -56,6 +64,7 @@ pub struct WebViewHost {
     on_ui_sync: UiSyncCallback,
     on_new_tab: NewTabCallback,
     on_update_filters: UpdateFiltersCallback,
+    on_shortcut: ShortcutCallback,
 }
 
 impl WebViewHost {
@@ -65,6 +74,7 @@ impl WebViewHost {
         on_ui_sync: UiSyncCallback,
         on_new_tab: NewTabCallback,
         on_update_filters: UpdateFiltersCallback,
+        on_shortcut: ShortcutCallback,
     ) -> Rc<RefCell<Self>> {
         let job_guard = JobGuard::new_kill_on_close();
         Rc::new(RefCell::new(Self {
@@ -80,6 +90,7 @@ impl WebViewHost {
             on_ui_sync,
             on_new_tab,
             on_update_filters,
+            on_shortcut,
         }))
     }
 
@@ -168,6 +179,27 @@ impl WebViewHost {
         }
     }
 
+    /// Synchronizes WebView2 profile `prefers-color-scheme` with Qwikr's active theme.
+    pub fn apply_theme_to_all(&self, theme: ThemeMode) {
+        for live in self.live_tabs.values() {
+            Self::apply_theme_to_webview(&live.webview, theme);
+        }
+    }
+
+    fn apply_theme_to_webview(webview: &ICoreWebView2, theme: ThemeMode) {
+        let scheme = match theme {
+            ThemeMode::Dark => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+            ThemeMode::Light => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
+        };
+        unsafe {
+            if let Ok(wv13) = webview.cast::<ICoreWebView2_13>() {
+                if let Ok(profile) = wv13.Profile() {
+                    let _ = profile.SetPreferredColorScheme(scheme);
+                }
+            }
+        }
+    }
+
     /// Closes all active WebView2 controllers (called cleanly during window teardown).
     pub fn close_all(host: &Rc<RefCell<Self>>) {
         let ids: Vec<u64> = host.borrow().live_tabs.keys().copied().collect();
@@ -194,7 +226,8 @@ impl WebViewHost {
     }
 
     fn navigate_webview(runtime: &Rc<RefCell<QwikrRuntime>>, webview: &ICoreWebView2, url: &str) {
-        if let Some(html) = runtime.borrow().render_internal_page(url) {
+        let html_opt = runtime.borrow().render_internal_page(url);
+        if let Some(html) = html_opt {
             let wide = HSTRING::from(html);
             unsafe {
                 let _ = webview.NavigateToString(&wide);
@@ -327,7 +360,7 @@ impl WebViewHost {
 
                 Self::configure_webview(&host_rc, &env_for_block, &webview, tab_id, container_id);
 
-                let (is_active, bounds, runtime_rc, on_ui_sync) = {
+                let (is_active, bounds, runtime_rc, on_ui_sync, on_shortcut) = {
                     let mut h = host_rc.borrow_mut();
                     h.creating_tabs.remove(&tab_id);
                     h.live_tabs.insert(
@@ -343,10 +376,50 @@ impl WebViewHost {
                         h.content_bounds,
                         h.runtime.clone(),
                         h.on_ui_sync.clone(),
+                        h.on_shortcut.clone(),
                     )
                 };
 
+                let accel_handler =
+                    AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args_opt| {
+                        let Some(args) = args_opt else {
+                            return Ok(());
+                        };
+                        unsafe {
+                            let mut kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN;
+                            if args.KeyEventKind(&mut kind).is_err() {
+                                return Ok(());
+                            }
+                            if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                                && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN
+                            {
+                                return Ok(());
+                            }
+                            let mut vk_u32 = 0u32;
+                            if args.VirtualKey(&mut vk_u32).is_err() {
+                                return Ok(());
+                            }
+                            let vk = vk_u32 as u16;
+                            let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
+                            let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
+                            let alt = GetKeyState(VK_MENU.0 as i32) < 0;
+                            let is_browser_shortcut = (ctrl
+                                && !alt
+                                && (matches!(vk, 0x54 | 0x57 | 0x4C | 0x52 | 0x42 | 0x44)
+                                    || (shift && matches!(vk, 0x50 | 0x4E))
+                                    || vk == VK_TAB.0))
+                                || vk == VK_F5.0
+                                || (alt && (vk == VK_LEFT.0 || vk == VK_RIGHT.0));
+                            if is_browser_shortcut {
+                                let _ = args.SetHandled(true);
+                                on_shortcut(vk, ctrl, shift, alt);
+                            }
+                        }
+                        Ok(())
+                    }));
+                let mut accel_token = 0i64;
                 unsafe {
+                    let _ = controller.add_AcceleratorKeyPressed(&accel_handler, &mut accel_token);
                     let _ = controller.SetBounds(bounds);
                     let _ = controller.SetIsVisible(is_active);
                 }
@@ -402,6 +475,8 @@ impl WebViewHost {
                     let _ = settings4.SetIsGeneralAutofillEnabled(false);
                 }
             }
+            let initial_theme = runtime_rc.borrow().settings.theme;
+            Self::apply_theme_to_webview(webview, initial_theme);
             let privacy_js = HSTRING::from(runtime_rc.borrow().privacy.document_privacy_script());
             let _ = webview.AddScriptToExecuteOnDocumentCreated(&privacy_js, None);
             let _ = webview
@@ -438,8 +513,9 @@ impl WebViewHost {
                     let _ = args.ResourceContext(&mut ctx);
                     let kind = map_resource_context(ctx);
 
-                    let blocked = {
+                    let (blocked, send_gpc) = {
                         let mut rt = rt_req.borrow_mut();
+                        let gpc = rt.privacy.config().send_global_privacy_control;
                         let initiator = rt
                             .tabs
                             .tabs()
@@ -451,9 +527,9 @@ impl WebViewHost {
                                 .check_request(&uri, initiator.as_deref(), kind, &method);
                         if verdict.is_blocked() {
                             rt.tabs.record_blocked_on_tab(tab_id);
-                            true
+                            (true, gpc)
                         } else {
-                            false
+                            (false, gpc)
                         }
                     };
 
@@ -468,6 +544,11 @@ impl WebViewHost {
                         }
                         ui_req();
                         let _ = InvalidateRect(Some(hwnd), None, false);
+                    } else if send_gpc {
+                        if let Ok(headers) = req.Headers() {
+                            let _ = headers.SetHeader(w!("Sec-GPC"), w!("1"));
+                            let _ = headers.SetHeader(w!("DNT"), w!("1"));
+                        }
                     }
                 }
                 Ok(())
@@ -495,21 +576,30 @@ impl WebViewHost {
                     if uri.starts_with("qwikr://") {
                         if uri.trim_end_matches('/') == "qwikr://update-filters" {
                             let _ = args.SetCancel(true);
+                            rt_nav
+                                .borrow_mut()
+                                .tabs
+                                .set_tab_url(tab_id, "qwikr://shields");
+                            ui_nav();
                             on_update_filters();
                             return Ok(());
                         }
                         if rt_nav.borrow_mut().handle_internal_action(&uri) {
                             let _ = args.SetCancel(true);
-                            if let Some(html) =
-                                rt_nav.borrow().render_internal_page("qwikr://settings")
-                            {
+                            rt_nav
+                                .borrow_mut()
+                                .tabs
+                                .set_tab_url(tab_id, "qwikr://settings");
+                            let html_opt = rt_nav.borrow().render_internal_page("qwikr://settings");
+                            if let Some(html) = html_opt {
                                 let wide = HSTRING::from(html);
                                 let _ = webview.NavigateToString(&wide);
                             }
                             ui_nav();
                             return Ok(());
                         }
-                        if let Some(html) = rt_nav.borrow().render_internal_page(&uri) {
+                        let html_opt = rt_nav.borrow().render_internal_page(&uri);
+                        if let Some(html) = html_opt {
                             let _ = args.SetCancel(true);
                             let wide = HSTRING::from(html);
                             let _ = webview.NavigateToString(&wide);

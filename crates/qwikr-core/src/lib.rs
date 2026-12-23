@@ -750,7 +750,7 @@ body{{
 <div class="wordmark">Qwik<span>r</span></div>
 <form class="searchbar" action="{}" method="get">
   <span class="mag">&#128269;</span>
-  <input type="text" name="{}" placeholder="Search {} or type a URL" autofocus autocomplete="off">
+  <input type="text" name="{}" placeholder="Search {} or type a URL" autocomplete="off">
 </form>
 <div class="grid">{tiles_html}</div>
 <div class="pill">
