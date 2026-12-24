@@ -94,6 +94,16 @@ impl WebViewHost {
         }))
     }
 
+    /// Samples cumulative CPU time (100ns), Working Set RAM (bytes), and process count
+    /// for this Qwikr browser instance and all assigned WebView2 child processes.
+    pub fn sample_perf(&self) -> (u64, u64, u32) {
+        if let Some(job) = &self.job_guard {
+            job.sample_process_tree()
+        } else {
+            (0, 0, 1)
+        }
+    }
+
     /// Ensures a tab's WebView2 instance exists and renders inside `bounds`.
     pub fn show_tab(host: &Rc<RefCell<Self>>, tab_id: u64, url: &str, container_id: u32) {
         let (bounds, existing_ids) = {

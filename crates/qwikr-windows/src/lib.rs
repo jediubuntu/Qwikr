@@ -89,23 +89,28 @@ mod win32 {
     use std::ffi::c_void;
     use std::mem::size_of;
 
-    use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
+    use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND};
     use windows::Win32::Graphics::Dwm::{
         DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
         DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     };
     use windows::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
+        JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
+        SetInformationJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows::Win32::System::Memory::{
         SetProcessWorkingSetSizeEx, SETPROCESSWORKINGSETSIZEEX_FLAGS,
     };
+    use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
     use windows::Win32::System::Threading::{
-        GetCurrentProcess, OpenProcess, ProcessPowerThrottling, SetProcessInformation,
-        PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-        PROCESS_POWER_THROTTLING_STATE, PROCESS_SET_INFORMATION, PROCESS_SET_QUOTA,
+        GetCurrentProcess, GetCurrentProcessId, GetProcessTimes, OpenProcess,
+        ProcessPowerThrottling, SetProcessInformation, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_SET_QUOTA,
         PROCESS_TERMINATE,
     };
     use windows::Win32::UI::Controls::MARGINS;
@@ -166,6 +171,112 @@ mod win32 {
             }
             assigned
         }
+
+        /// Samples cumulative CPU time (in 100ns units), total Working Set RAM (bytes),
+        /// and active process count for this Qwikr browser process and its Job Object children.
+        pub fn sample_process_tree(&self) -> (u64, u64, u32) {
+            let mut total_cpu_100ns: u64 = 0;
+            let mut total_ram_bytes: u64 = 0;
+            let mut proc_count: u32 = 1; // Current Qwikr host process.
+
+            let self_pid = unsafe { GetCurrentProcessId() };
+            let self_handle = unsafe { GetCurrentProcess() };
+            total_cpu_100ns = total_cpu_100ns.saturating_add(query_cpu_100ns(self_handle));
+            total_ram_bytes = total_ram_bytes.saturating_add(query_working_set(self_handle));
+
+            // Child processes cumulative CPU time from Job Object accounting.
+            let mut acct = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+            let acct_ok = unsafe {
+                QueryInformationJobObject(
+                    Some(self.handle),
+                    JobObjectBasicAccountingInformation,
+                    (&raw mut acct).cast::<c_void>(),
+                    size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                    None,
+                )
+            };
+            if acct_ok.is_ok() {
+                let k = acct.TotalKernelTime.max(0) as u64;
+                let u = acct.TotalUserTime.max(0) as u64;
+                total_cpu_100ns = total_cpu_100ns.saturating_add(k).saturating_add(u);
+            }
+
+            // Enumerate PIDs currently assigned to the Job Object to sum resident Working Set RAM.
+            const MAX_PIDS: usize = 256;
+            let header_size = size_of::<JOBOBJECT_BASIC_PROCESS_ID_LIST>();
+            let list_bytes = header_size + MAX_PIDS * size_of::<usize>();
+            let mut buf = vec![0u64; list_bytes.div_ceil(size_of::<u64>())];
+            let list_ok = unsafe {
+                QueryInformationJobObject(
+                    Some(self.handle),
+                    JobObjectBasicProcessIdList,
+                    buf.as_mut_ptr().cast::<c_void>(),
+                    (buf.len() * size_of::<u64>()) as u32,
+                    None,
+                )
+            };
+            if list_ok.is_ok() {
+                let header = unsafe { &*(buf.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>()) };
+                let count = (header.NumberOfProcessIdsInList as usize).min(MAX_PIDS);
+                let pids_ptr = header.ProcessIdList.as_ptr();
+                for i in 0..count {
+                    let pid = unsafe { *pids_ptr.add(i) } as u32;
+                    if pid == 0 || pid == self_pid {
+                        continue;
+                    }
+                    let opened =
+                        unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) };
+                    if let Ok(h) = opened {
+                        total_ram_bytes = total_ram_bytes.saturating_add(query_working_set(h));
+                        proc_count += 1;
+                        unsafe {
+                            let _ = CloseHandle(h);
+                        }
+                    }
+                }
+            }
+
+            (total_cpu_100ns, total_ram_bytes, proc_count)
+        }
+    }
+
+    fn filetime_to_u64(ft: FILETIME) -> u64 {
+        ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64)
+    }
+
+    fn query_cpu_100ns(handle: HANDLE) -> u64 {
+        let mut create = FILETIME::default();
+        let mut exit = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
+        if unsafe { GetProcessTimes(handle, &mut create, &mut exit, &mut kernel, &mut user) }
+            .is_ok()
+        {
+            filetime_to_u64(kernel).saturating_add(filetime_to_u64(user))
+        } else {
+            0
+        }
+    }
+
+    fn query_working_set(handle: HANDLE) -> u64 {
+        let mut pmc = PROCESS_MEMORY_COUNTERS {
+            cb: size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+            ..Default::default()
+        };
+        if unsafe { K32GetProcessMemoryInfo(handle, &mut pmc, pmc.cb) }.as_bool() {
+            pmc.WorkingSetSize as u64
+        } else {
+            0
+        }
+    }
+
+    /// Returns logical CPU core count on the current Windows host (at least 1).
+    pub fn logical_cpu_count() -> u32 {
+        let mut info = SYSTEM_INFO::default();
+        unsafe {
+            GetSystemInfo(&mut info);
+        }
+        info.dwNumberOfProcessors.max(1)
     }
 
     impl Drop for JobGuard {
@@ -310,8 +421,8 @@ mod win32 {
 
 #[cfg(windows)]
 pub use win32::{
-    apply_dark_title_bar, apply_window_chrome, enable_per_monitor_dpi, set_process_eco_qos,
-    trim_working_set, JobGuard,
+    apply_dark_title_bar, apply_window_chrome, enable_per_monitor_dpi, logical_cpu_count,
+    set_process_eco_qos, trim_working_set, JobGuard,
 };
 
 #[cfg(test)]
@@ -338,8 +449,12 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn job_object_and_working_set_trim_succeed_on_windows() {
-        let job = JobGuard::new_kill_on_close();
-        assert!(job.is_some());
+        let job = JobGuard::new_kill_on_close().expect("JobGuard creation failed");
+        let (cpu, ram, procs) = job.sample_process_tree();
+        assert!(procs >= 1);
+        assert!(ram > 0);
+        let _ = cpu;
+        assert!(logical_cpu_count() >= 1);
         assert!(trim_working_set(0));
     }
 }

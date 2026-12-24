@@ -8,10 +8,10 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use qwikr_core::{NavigationDecision, QwikrRuntime, TabLifecycle, ThemeMode};
-use qwikr_windows::{apply_window_chrome, enable_per_monitor_dpi};
+use qwikr_windows::{apply_window_chrome, enable_per_monitor_dpi, logical_cpu_count};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -76,9 +76,13 @@ const WM_OPEN_URL_TAB: u32 = WM_APP + 3;
 const WM_FILTERS_READY: u32 = WM_APP + 4;
 const WM_SHORTCUT: u32 = WM_APP + 5;
 const TIMER_HIBERNATE: usize = 1;
+const TIMER_PERF: usize = 2;
+const TIMER_PERF_INIT: usize = 3;
+const PERF_REFRESH_MS: u32 = 60_000;
 
 const BASE_TABSTRIP_H: i32 = 40;
 const BASE_TOOLBAR_H: i32 = 44;
+const BASE_STATUSBAR_H: i32 = 24;
 const BASE_SIDEBAR_W: i32 = 236;
 const BASE_TAB_ROW_H: i32 = 36;
 const BASE_SIDEBAR_TOP_H: i32 = 44;
@@ -337,6 +341,60 @@ fn create_dwrite_format(
     }
 }
 
+struct PerfMonitor {
+    last_cpu_100ns: u64,
+    last_sample_at: Instant,
+    logical_cpus: f64,
+    cpu_percent: Option<f32>,
+    ram_mib: u64,
+    process_count: u32,
+}
+
+impl PerfMonitor {
+    fn new(host: &Rc<RefCell<WebViewHost>>) -> Self {
+        let (cpu_100ns, ram_bytes, process_count) = host.borrow().sample_perf();
+        Self {
+            last_cpu_100ns: cpu_100ns,
+            last_sample_at: Instant::now(),
+            logical_cpus: logical_cpu_count() as f64,
+            cpu_percent: None,
+            ram_mib: ram_bytes / (1024 * 1024),
+            process_count,
+        }
+    }
+
+    fn refresh(&mut self, host: &Rc<RefCell<WebViewHost>>) {
+        let (cpu_100ns, ram_bytes, process_count) = host.borrow().sample_perf();
+        let now = Instant::now();
+        let wall_100ns = now.duration_since(self.last_sample_at).as_nanos() as f64 / 100.0;
+        let cpu_delta = cpu_100ns.saturating_sub(self.last_cpu_100ns) as f64;
+        if wall_100ns > 0.0 {
+            let pct = (cpu_delta / (wall_100ns * self.logical_cpus) * 100.0).clamp(0.0, 100.0);
+            self.cpu_percent = Some(pct as f32);
+        }
+        self.last_cpu_100ns = cpu_100ns;
+        self.last_sample_at = now;
+        self.ram_mib = ram_bytes / (1024 * 1024);
+        self.process_count = process_count;
+    }
+
+    fn format_label(&self) -> String {
+        let cpu = match self.cpu_percent {
+            Some(p) => format!("{p:.1}%"),
+            None => String::from("--"),
+        };
+        let unit = if self.process_count == 1 {
+            "proc"
+        } else {
+            "procs"
+        };
+        format!(
+            "CPU: {cpu}  ·  RAM: {} MB  ·  {} {unit}  (60s)",
+            self.ram_mib, self.process_count
+        )
+    }
+}
+
 struct BrowserWindowState {
     hwnd: HWND,
     omnibox: HWND,
@@ -357,6 +415,7 @@ struct BrowserWindowState {
     brush_dark_focus: HBRUSH,
     last_theme: ThemeMode,
     last_omnibox_url: String,
+    perf: PerfMonitor,
 }
 
 impl Drop for BrowserWindowState {
@@ -589,6 +648,7 @@ pub fn run_browser_gui() -> i32 {
             rt.settings.default_container_id,
         )
     };
+    let perf = PerfMonitor::new(&webview_host);
     let state = Box::new(BrowserWindowState {
         hwnd,
         omnibox,
@@ -609,12 +669,15 @@ pub fn run_browser_gui() -> i32 {
         brush_dark_focus,
         last_theme: initial_theme,
         last_omnibox_url: String::new(),
+        perf,
     });
 
     let state_ptr = Box::into_raw(state);
     unsafe {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr as isize);
         let _ = SetTimer(Some(hwnd), TIMER_HIBERNATE, 15_000, None);
+        let _ = SetTimer(Some(hwnd), TIMER_PERF_INIT, 2_000, None);
+        let _ = SetTimer(Some(hwnd), TIMER_PERF, PERF_REFRESH_MS, None);
     }
 
     restore_or_open_initial_tabs(unsafe { &mut *state_ptr });
@@ -905,6 +968,7 @@ fn layout_children(state: &mut BrowserWindowState) {
         let _ = GetClientRect(state.hwnd, &mut client);
     }
     let top_chrome_h = scale(BASE_TABSTRIP_H + BASE_TOOLBAR_H, state.dpi);
+    let status_h = scale(BASE_STATUSBAR_H, state.dpi);
     let sidebar_w = if state.sidebar_visible {
         scale(BASE_SIDEBAR_W, state.dpi)
     } else {
@@ -928,7 +992,7 @@ fn layout_children(state: &mut BrowserWindowState) {
         left: sidebar_w,
         top: top_chrome_h,
         right: client.right,
-        bottom: client.bottom.max(top_chrome_h),
+        bottom: (client.bottom - status_h).max(top_chrome_h),
     };
     let active_id = state.runtime.borrow().tabs.active_tab_id();
     WebViewHost::resize_active_tab(&state.webview_host, active_id, content_rect);
@@ -1274,6 +1338,23 @@ unsafe extern "system" fn main_wnd_proc(
             dispatch_shortcut(state, hwnd, vk, ctrl, shift, alt);
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == TIMER_PERF_INIT => {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), TIMER_PERF_INIT);
+            }
+            state.perf.refresh(&state.webview_host);
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_PERF => {
+            state.perf.refresh(&state.webview_host);
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == TIMER_HIBERNATE => {
             let now = now_epoch_secs();
             let threshold = state.runtime.borrow().settings.hibernate_after_secs;
@@ -1370,6 +1451,8 @@ unsafe extern "system" fn main_wnd_proc(
             let _ = std::fs::remove_dir_all(private_dir);
             unsafe {
                 let _ = KillTimer(Some(hwnd), TIMER_HIBERNATE);
+                let _ = KillTimer(Some(hwnd), TIMER_PERF_INIT);
+                let _ = KillTimer(Some(hwnd), TIMER_PERF);
                 let _ = DestroyWindow(hwnd);
             }
             LRESULT(0)
@@ -2496,11 +2579,12 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
             );
         }
 
+        let status_h = scale(BASE_STATUSBAR_H, dpi);
         let status_card = RECT {
             left: s(10),
             top: footer_top + s(4),
             right: sidebar_w - s(10),
-            bottom: client.bottom - s(8),
+            bottom: client.bottom - status_h - s(8),
         };
         unsafe {
             target.FillRoundedRectangle(&rounded_f(status_card, sf(8.0)), &b_sidebar_card);
@@ -2525,6 +2609,47 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
             &b_muted,
         );
     }
+
+    // 4. Bottom status strip (live Qwikr-specific CPU & RAM metrics, refreshed every 60s)
+    let status_h = scale(BASE_STATUSBAR_H, dpi);
+    let status_top = (client.bottom - status_h).max(top_chrome_h);
+    let status_rect = RECT {
+        left: 0,
+        top: status_top,
+        right: client.right,
+        bottom: client.bottom,
+    };
+    unsafe {
+        target.FillRectangle(&rect_f(status_rect), &b_sidebar);
+        target.DrawLine(
+            pt(0.0, status_top as f32 + 0.5),
+            pt(client.right as f32, status_top as f32 + 0.5),
+            &b_border,
+            1.0,
+            stroke_round,
+        );
+        target.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: pt(sf(13.0), (status_top + client.bottom) as f32 * 0.5),
+                radiusX: sf(3.2),
+                radiusY: sf(3.2),
+            },
+            &b_green,
+        );
+    }
+    let perf_text = state.perf.format_label();
+    draw_d2d_text(
+        &target,
+        &state.d2d.fmt_small,
+        &perf_text,
+        RECT {
+            left: s(22),
+            top: status_top,
+            right: client.right - s(12),
+            bottom: client.bottom,
+        },
+        &b_muted,
+    );
 
     let end_res = unsafe { target.EndDraw(None, None) };
     if end_res.is_err() {
