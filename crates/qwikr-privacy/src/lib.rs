@@ -128,6 +128,11 @@ impl PrivacyGuard {
         &self.config
     }
 
+    /// Updates the active privacy configuration in place.
+    pub fn set_config(&mut self, config: PrivacyConfig) {
+        self.config = config;
+    }
+
     /// Resolves raw Omnibox text into either a direct URL (internal `qwikr://`, `http(s)://`, or domain)
     /// or a privacy-respecting search URL, then applies HTTPS upgrade + query parameter stripping.
     pub fn resolve_omnibox_input(&self, input: &str, engine: SearchEngine) -> SanitizedUrl {

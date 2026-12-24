@@ -109,6 +109,8 @@ pub struct QwikrSettings {
     pub hibernate_after_secs: u64,
     #[serde(default)]
     pub show_vertical_sidebar: bool,
+    #[serde(default)]
+    pub default_container_id: u32,
     pub restore_last_session: bool,
 }
 
@@ -120,6 +122,7 @@ impl Default for QwikrSettings {
             privacy: PrivacyConfig::strict(),
             hibernate_after_secs: 300,
             show_vertical_sidebar: false,
+            default_container_id: 0,
             restore_last_session: true,
         }
     }
@@ -558,10 +561,11 @@ impl QwikrRuntime {
         }
     }
 
-    /// Handles internal `qwikr://set-search?engine=...` and `qwikr://set-theme?mode=...` links.
+    /// Handles internal `qwikr://` settings action links and persists changes immediately.
     pub fn handle_internal_action(&mut self, url: &str) -> bool {
-        if let Some(engine_name) = url.strip_prefix("qwikr://set-search?engine=") {
-            let engine = match engine_name.trim_end_matches('/') {
+        let trimmed = url.trim_end_matches('/');
+        if let Some(engine_name) = trimmed.strip_prefix("qwikr://set-search?engine=") {
+            let engine = match engine_name {
                 "duckduckgo" => SearchEngine::DuckDuckGo,
                 "brave" => SearchEngine::BraveSearch,
                 "startpage" => SearchEngine::Startpage,
@@ -572,14 +576,91 @@ impl QwikrRuntime {
             self.store.save_settings(&self.settings);
             return true;
         }
-        if let Some(mode_name) = url.strip_prefix("qwikr://set-theme?mode=") {
-            let mode = match mode_name.trim_end_matches('/') {
+        if let Some(mode_name) = trimmed.strip_prefix("qwikr://set-theme?mode=") {
+            let mode = match mode_name {
                 "light" => ThemeMode::Light,
                 "dark" => ThemeMode::Dark,
                 _ => return false,
             };
             self.settings.theme = mode;
             self.store.save_settings(&self.settings);
+            return true;
+        }
+        if let Some(layout) = trimmed.strip_prefix("qwikr://set-layout?mode=") {
+            self.settings.show_vertical_sidebar = match layout {
+                "horizontal" => false,
+                "vertical" => true,
+                _ => return false,
+            };
+            self.store.save_settings(&self.settings);
+            return true;
+        }
+        if let Some(startup) = trimmed.strip_prefix("qwikr://set-startup?mode=") {
+            self.settings.restore_last_session = match startup {
+                "restore" => true,
+                "newtab" => false,
+                _ => return false,
+            };
+            self.store.save_settings(&self.settings);
+            return true;
+        }
+        if let Some(secs_str) = trimmed.strip_prefix("qwikr://set-hibernate?secs=") {
+            let Ok(secs) = secs_str.parse::<u64>() else {
+                return false;
+            };
+            self.settings.hibernate_after_secs = secs;
+            self.store.save_settings(&self.settings);
+            return true;
+        }
+        if let Some(id_str) = trimmed.strip_prefix("qwikr://set-profile?id=") {
+            let Ok(id) = id_str.parse::<u32>() else {
+                return false;
+            };
+            if self.tabs.container(id).is_some_and(|c| !c.ephemeral) {
+                self.settings.default_container_id = id;
+                self.store.save_settings(&self.settings);
+                return true;
+            }
+            return false;
+        }
+        if let Some(key) = trimmed.strip_prefix("qwikr://toggle-privacy?key=") {
+            match key {
+                "https_only" => {
+                    self.settings.privacy.https_only = !self.settings.privacy.https_only
+                }
+                "strip_tracking_params" => {
+                    self.settings.privacy.strip_tracking_params =
+                        !self.settings.privacy.strip_tracking_params;
+                }
+                "block_third_party_cookies" => {
+                    self.settings.privacy.block_third_party_cookies =
+                        !self.settings.privacy.block_third_party_cookies;
+                }
+                "partition_storage_by_site" => {
+                    self.settings.privacy.partition_storage_by_site =
+                        !self.settings.privacy.partition_storage_by_site;
+                }
+                "send_global_privacy_control" => {
+                    self.settings.privacy.send_global_privacy_control =
+                        !self.settings.privacy.send_global_privacy_control;
+                }
+                "randomize_fingerprint_surfaces" => {
+                    self.settings.privacy.randomize_fingerprint_surfaces =
+                        !self.settings.privacy.randomize_fingerprint_surfaces;
+                }
+                _ => return false,
+            }
+            self.privacy.set_config(self.settings.privacy.clone());
+            self.store.save_settings(&self.settings);
+            return true;
+        }
+        if trimmed == "qwikr://action?clear-session" {
+            self.store.save_session(&[]);
+            return true;
+        }
+        if trimmed == "qwikr://action?clear-bookmarks" {
+            self.bookmarks.clear();
+            self.store.save_bookmarks(&self.bookmarks);
             return true;
         }
         false
@@ -810,62 +891,259 @@ li{{margin:9px 0}}code{{background:{code_bg};padding:2px 6px;border-radius:4px}}
 
     fn render_settings_html(&self) -> String {
         let dark = self.settings.theme == ThemeMode::Dark;
-        let (bg, card, border, text, btn_bg, accent, code_bg) = if dark {
+        let (
+            scheme,
+            bg,
+            card,
+            border,
+            text,
+            muted,
+            nav_hover,
+            pill_bg,
+            accent,
+            accent_bg,
+            code_bg,
+            ok_fg,
+            ok_bg,
+        ) = if dark {
             (
-                "#202124", "#292a2d", "#3c4043", "#e8eaed", "#303134", "#8ab4f8", "#303134",
+                "dark",
+                "#202124",
+                "#292a2d",
+                "#3c4043",
+                "#e8eaed",
+                "#9aa0a6",
+                "#2c2e33",
+                "#303134",
+                "#8ab4f8",
+                "rgba(138,180,248,.16)",
+                "#303134",
+                "#81c995",
+                "rgba(129,201,149,.16)",
             )
         } else {
             (
-                "#f8f9fa", "#ffffff", "#dadce0", "#202124", "#f1f3f4", "#1a73e8", "#f1f3f4",
+                "light", "#f1f3f4", "#ffffff", "#dadce0", "#202124", "#5f6368", "#e8eaed",
+                "#f1f3f4", "#0b57d0", "#e8f0fe", "#f1f3f4", "#137333", "#e6f4ea",
             )
         };
 
-        let engine_btn = |key: &str, eng: SearchEngine| {
-            let active = if self.settings.search_engine == eng {
-                format!("border-color:{accent};color:{accent};font-weight:600")
+        let btn = |href: &str, label: &str, active: bool| {
+            let style = if active {
+                format!(
+                    "background:{accent_bg};border-color:{accent};color:{accent};font-weight:600"
+                )
             } else {
-                format!("border-color:{border};color:{text}")
+                format!("background:{pill_bg};border-color:{border};color:{text}")
+            };
+            format!("<a class='btn' style='{style}' href='{href}'>{label}</a>")
+        };
+
+        let toggle_row = |key: &str, title: &str, desc: &str, enabled: bool| {
+            let (lbl, st) = if enabled {
+                (
+                    "ON",
+                    format!("background:{accent};color:#fff;border-color:{accent}"),
+                )
+            } else {
+                (
+                    "OFF",
+                    format!("background:{pill_bg};color:{muted};border-color:{border}"),
+                )
             };
             format!(
-                "<a class='btn' style='{active}' href='qwikr://set-search?engine={key}'>{}</a>",
-                eng.label()
+                "<div class='item'><div><div class='it-title'>{title}</div><div class='it-desc'>{desc}</div></div><a class='toggle' style='{st}' href='qwikr://toggle-privacy?key={key}'>{lbl}</a></div>"
             )
         };
-        let theme_btn = |key: &str, label: &str, mode: ThemeMode| {
-            let active = if self.settings.theme == mode {
-                format!("border-color:{accent};color:{accent};font-weight:600")
-            } else {
-                format!("border-color:{border};color:{text}")
-            };
-            format!(
-                "<a class='btn' style='{active}' href='qwikr://set-theme?mode={key}'>{label}</a>"
-            )
-        };
+
+        let profiles_html = self
+            .tabs
+            .containers()
+            .iter()
+            .filter(|c| !c.ephemeral)
+            .map(|c| {
+                let active = c.id == self.settings.default_container_id;
+                let badge = if active {
+                    format!("<span class='badge' style='color:{ok_fg};background:{ok_bg}'>Default</span>")
+                } else {
+                    format!("<a class='btn' href='qwikr://set-profile?id={}'>Set Default</a>", c.id)
+                };
+                format!(
+                    "<div class='item'><div class='prof'><span class='dot' style='background:#{:06x}'></span><div><div class='it-title'>{}</div><div class='it-desc'>Isolated cookies, storage &amp; cache</div></div></div>{badge}</div>",
+                    c.accent_rgb,
+                    html_escape(&c.name),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("");
+
+        let priv_cfg = &self.settings.privacy;
+        let hib = self.settings.hibernate_after_secs;
+        let version = env!("CARGO_PKG_VERSION");
+
         format!(
-            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Settings</title>
-<style>body{{margin:0;padding:36px;background:{bg};color:{text};font-family:"Segoe UI",system-ui,sans-serif}}
-.box{{max-width:660px;margin:0 auto;background:{card};border:1px solid {border};border-radius:12px;padding:24px}}
-.row{{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 18px}}
-.btn{{padding:8px 14px;border-radius:8px;background:{btn_bg};border:1px solid {border};text-decoration:none;font-size:13px}}
-code{{background:{code_bg};padding:2px 6px;border-radius:4px}}</style></head><body><div class="box">
-<h2>Qwikr Settings</h2>
-<p><strong>Appearance:</strong></p>
-<div class="row">{}{}</div>
-<p><strong>Search Engine:</strong> {}</p>
-<div class="row">{}{}{}{}</div>
-<p><strong>Tab Hibernation Threshold:</strong> {} seconds</p>
-<p><strong>Windows AppContainer &amp; Job Objects:</strong> {} / {}</p>
-<p><strong>Windows EcoQoS Background Throttling:</strong> {}</p>
-<p><strong>Local Data Directory:</strong> <code>{}</code></p>
-</div></body></html>"#,
-            theme_btn("light", "Light (Chrome Style)", ThemeMode::Light),
-            theme_btn("dark", "Dark", ThemeMode::Dark),
+            r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Settings</title>
+<style>
+:root{{color-scheme:{scheme}}}
+*{{box-sizing:border-box}}
+body{{margin:0;background:{bg};color:{text};font-family:"Segoe UI",system-ui,sans-serif}}
+.layout{{display:flex;min-height:100vh}}
+.nav{{width:240px;flex-shrink:0;padding:24px 12px;position:sticky;top:0;height:100vh;overflow-y:auto}}
+.nav h1{{font-size:20px;font-weight:600;margin:0 12px 18px}}
+.nav a{{display:block;padding:9px 14px;border-radius:999px;color:{text};text-decoration:none;font-size:13.5px;margin-bottom:2px}}
+.nav a:hover{{background:{nav_hover}}}
+.main{{flex:1;max-width:780px;padding:28px 32px 60px}}
+.sec{{margin-bottom:26px}}
+.sec h2{{font-size:14.5px;font-weight:600;margin:0 0 10px 4px;color:{muted};text-transform:uppercase;letter-spacing:.03em}}
+.card{{background:{card};border:1px solid {border};border-radius:12px;overflow:hidden}}
+.item{{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 18px;border-bottom:1px solid {border}}}
+.item:last-child{{border-bottom:none}}
+.it-title{{font-size:14px;font-weight:500}}
+.it-desc{{font-size:12.5px;color:{muted};margin-top:2px}}
+.row{{display:flex;gap:8px;flex-wrap:wrap}}
+.btn{{display:inline-block;padding:7px 13px;border-radius:8px;border:1px solid {border};text-decoration:none;font-size:13px;color:{text};background:{pill_bg}}}
+.btn:hover{{border-color:{accent}}}
+.toggle{{display:inline-block;min-width:54px;text-align:center;padding:5px 12px;border-radius:999px;border:1px solid;text-decoration:none;font-size:12px;font-weight:600}}
+.prof{{display:flex;align-items:center;gap:12px}}
+.dot{{width:12px;height:12px;border-radius:50%;flex-shrink:0}}
+.badge{{font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px}}
+code{{background:{code_bg};padding:2px 6px;border-radius:4px;font-size:12px}}
+</style></head><body><div class="layout">
+<nav class="nav">
+  <h1>Settings</h1>
+  <a href="#profiles">You &amp; profiles</a>
+  <a href="#appearance">Appearance</a>
+  <a href="#search">Search engine</a>
+  <a href="#privacy">Privacy &amp; security</a>
+  <a href="#performance">Performance</a>
+  <a href="#startup">On startup</a>
+  <a href="#system">System &amp; about</a>
+</nav>
+<main class="main">
+  <section id="profiles" class="sec"><h2>You &amp; Profiles</h2><div class="card">{profiles_html}</div></section>
+  <section id="appearance" class="sec"><h2>Appearance</h2><div class="card">
+    <div class="item"><div><div class="it-title">Theme</div><div class="it-desc">Synced with window chrome and websites</div></div>
+      <div class="row">{}{}</div></div>
+    <div class="item"><div><div class="it-title">Tab strip layout</div><div class="it-desc">Chrome horizontal tabs by default, or toggle vertical sidebar (Ctrl+B)</div></div>
+      <div class="row">{}{}</div></div>
+  </div></section>
+  <section id="search" class="sec"><h2>Search Engine</h2><div class="card">
+    <div class="item"><div><div class="it-title">Default address bar search</div><div class="it-desc">Current: {}</div></div>
+      <div class="row">{}{}{}{}</div></div>
+  </div></section>
+  <section id="privacy" class="sec"><h2>Privacy &amp; Security</h2><div class="card">
+    {}
+    {}
+    {}
+    {}
+    {}
+    {}
+    <div class="item"><div><div class="it-title">Adblocker &amp; filter lists</div><div class="it-desc">adblock-rust ({} lines, {} custom files, {} blocked)</div></div>
+      <a class="btn" href="qwikr://shields">Open Shields</a></div>
+    <div class="item"><div><div class="it-title">Delete browsing data</div><div class="it-desc">Clear saved session tabs or local bookmarks immediately</div></div>
+      <div class="row"><a class="btn" href="qwikr://action?clear-session">Clear Session</a><a class="btn" href="qwikr://action?clear-bookmarks">Clear Bookmarks</a></div></div>
+  </div></section>
+  <section id="performance" class="sec"><h2>Performance</h2><div class="card">
+    <div class="item"><div><div class="it-title">Memory Saver (tab hibernation)</div><div class="it-desc">Release RAM from idle unpinned background tabs</div></div>
+      <div class="row">{}{}{}{}{}</div></div>
+  </div></section>
+  <section id="startup" class="sec"><h2>On Startup</h2><div class="card">
+    <div class="item"><div><div class="it-title">When Qwikr starts</div><div class="it-desc">Choose whether to restore open tabs or start fresh</div></div>
+      <div class="row">{}{}</div></div>
+  </div></section>
+  <section id="system" class="sec"><h2>System &amp; About Qwikr</h2><div class="card">
+    <div class="item"><div><div class="it-title">Qwikr v{version}</div><div class="it-desc">Windows 10/11 native Rust shell &bull; Zero telemetry</div></div><span class="badge" style="color:{ok_fg};background:{ok_bg}">Up to date</span></div>
+    <div class="item"><div><div class="it-title">Windows OS Hardening</div><div class="it-desc">AppContainer: {} &bull; Job Kill-on-Close: {} &bull; EcoQoS: {}</div></div></div>
+    <div class="item"><div><div class="it-title">Local Profile Directory</div><div class="it-desc"><code>{}</code></div></div></div>
+  </div></section>
+</main></div></body></html>"##,
+            btn("qwikr://set-theme?mode=light", "Light", !dark),
+            btn("qwikr://set-theme?mode=dark", "Dark", dark),
+            btn(
+                "qwikr://set-layout?mode=horizontal",
+                "Horizontal (Chrome)",
+                !self.settings.show_vertical_sidebar
+            ),
+            btn(
+                "qwikr://set-layout?mode=vertical",
+                "Vertical Sidebar",
+                self.settings.show_vertical_sidebar
+            ),
             self.settings.search_engine.label(),
-            engine_btn("duckduckgo", SearchEngine::DuckDuckGo),
-            engine_btn("brave", SearchEngine::BraveSearch),
-            engine_btn("startpage", SearchEngine::Startpage),
-            engine_btn("google", SearchEngine::Google),
-            self.settings.hibernate_after_secs,
+            btn(
+                "qwikr://set-search?engine=duckduckgo",
+                "DuckDuckGo",
+                self.settings.search_engine == SearchEngine::DuckDuckGo
+            ),
+            btn(
+                "qwikr://set-search?engine=brave",
+                "Brave Search",
+                self.settings.search_engine == SearchEngine::BraveSearch
+            ),
+            btn(
+                "qwikr://set-search?engine=startpage",
+                "Startpage",
+                self.settings.search_engine == SearchEngine::Startpage
+            ),
+            btn(
+                "qwikr://set-search?engine=google",
+                "Google",
+                self.settings.search_engine == SearchEngine::Google
+            ),
+            toggle_row(
+                "https_only",
+                "HTTPS-Only Mode",
+                "Upgrade remote http:// URLs to https:// (localhost exempt)",
+                priv_cfg.https_only
+            ),
+            toggle_row(
+                "strip_tracking_params",
+                "Strip tracking parameters",
+                "Remove utm_*, fbclid, gclid and similar tokens",
+                priv_cfg.strip_tracking_params
+            ),
+            toggle_row(
+                "block_third_party_cookies",
+                "Block third-party cookies",
+                "Prevent cross-site cookie tracking",
+                priv_cfg.block_third_party_cookies
+            ),
+            toggle_row(
+                "partition_storage_by_site",
+                "Partition storage by site",
+                "Isolate site storage per top-level site & container",
+                priv_cfg.partition_storage_by_site
+            ),
+            toggle_row(
+                "send_global_privacy_control",
+                "Global Privacy Control (GPC)",
+                "Send Sec-GPC: 1 header & navigator.globalPrivacyControl",
+                priv_cfg.send_global_privacy_control
+            ),
+            toggle_row(
+                "randomize_fingerprint_surfaces",
+                "Fingerprint protection",
+                "Reduce cross-site browser fingerprinting",
+                priv_cfg.randomize_fingerprint_surfaces
+            ),
+            self.adblock.rule_line_count(),
+            self.adblock.custom_list_count(),
+            self.adblock.blocked_count(),
+            btn("qwikr://set-hibernate?secs=0", "Off", hib == 0),
+            btn("qwikr://set-hibernate?secs=60", "1m", hib == 60),
+            btn("qwikr://set-hibernate?secs=300", "5m", hib == 300),
+            btn("qwikr://set-hibernate?secs=900", "15m", hib == 900),
+            btn("qwikr://set-hibernate?secs=1800", "30m", hib == 1800),
+            btn(
+                "qwikr://set-startup?mode=restore",
+                "Continue where you left off",
+                self.settings.restore_last_session
+            ),
+            btn(
+                "qwikr://set-startup?mode=newtab",
+                "Open New Tab page",
+                !self.settings.restore_last_session
+            ),
             self.windows_profile.app_container_isolation,
             self.windows_profile.job_object_kill_on_close,
             self.windows_profile.eco_qos_background_tabs,
@@ -966,6 +1244,17 @@ mod tests {
         );
         assert!(matches!(blocked, NavigationDecision::Blocked { .. }));
         assert!(rt.render_internal_page("qwikr://newtab").is_some());
+        assert!(rt.handle_internal_action("qwikr://toggle-privacy?key=https_only"));
+        assert!(!rt.settings.privacy.https_only);
+        assert!(!rt.privacy.config().https_only);
+        assert!(rt.handle_internal_action("qwikr://set-hibernate?secs=900"));
+        assert_eq!(rt.settings.hibernate_after_secs, 900);
+        assert!(rt.handle_internal_action("qwikr://set-startup?mode=newtab"));
+        assert!(!rt.settings.restore_last_session);
+        assert!(rt.handle_internal_action("qwikr://set-profile?id=1"));
+        assert_eq!(rt.settings.default_container_id, 1);
+        assert!(rt.handle_internal_action("qwikr://set-layout?mode=vertical"));
+        assert!(rt.settings.show_vertical_sidebar);
 
         let _ = fs::remove_dir_all(temp_dir);
     }
