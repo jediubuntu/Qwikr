@@ -689,38 +689,43 @@ impl QwikrRuntime {
             circle_bg,
             tile_hover,
             pill_bg,
-            pill_border,
+            card_border,
             accent,
         ) = if dark {
             (
                 "dark",
-                "#202124",
-                "#e8eaed",
-                "#9aa0a6",
-                "#303134",
-                "#5f6368",
-                "0 1px 6px rgba(0,0,0,.35)",
-                "#303134",
-                "#292a2d",
-                "#292a2d",
-                "#3c4043",
-                "#8ab4f8",
+                "#0e1015",
+                "#f1f5f9",
+                "#94a3b8",
+                "rgba(23,26,33,.92)",
+                "#272b36",
+                "0 10px 32px rgba(0,0,0,.45)",
+                "#171a21",
+                "#1f2430",
+                "rgba(23,26,33,.82)",
+                "#272b36",
+                "#60a5fa",
             )
         } else {
             (
                 "light",
+                "#f6f8fb",
+                "#0f172a",
+                "#64748b",
                 "#ffffff",
-                "#202124",
-                "#5f6368",
+                "#e2e6ee",
+                "0 8px 28px rgba(15,23,42,.08), 0 1px 2px rgba(15,23,42,.04)",
                 "#ffffff",
-                "#dfe1e5",
-                "0 1px 6px rgba(32,33,36,.16)",
-                "#f1f3f4",
-                "#f1f3f4",
-                "#f8f9fa",
-                "#e8eaed",
-                "#1a73e8",
+                "#eef2f7",
+                "rgba(255,255,255,.85)",
+                "#e2e6ee",
+                "#2563eb",
             )
+        };
+        let (aura1, aura2) = if dark {
+            ("rgba(59,130,246,.16)", "rgba(124,58,237,.12)")
+        } else {
+            ("rgba(37,99,235,.10)", "rgba(14,165,233,.09)")
         };
 
         let mut tiles = vec![
@@ -728,7 +733,7 @@ impl QwikrRuntime {
                 "https://duckduckgo.com",
                 "DuckDuckGo",
                 "D",
-                "#de5833",
+                "#ea580c",
                 circle_bg,
             ),
             ("https://github.com", "GitHub", "G", text, circle_bg),
@@ -744,10 +749,10 @@ impl QwikrRuntime {
                 "https://news.ycombinator.com",
                 "Hacker News",
                 "Y",
-                "#ea580c",
+                "#f97316",
                 circle_bg,
             ),
-            ("qwikr://shields", "Shields", "S", "#137333", circle_bg),
+            ("qwikr://shields", "Shields", "S", "#059669", circle_bg),
             ("qwikr://settings", "Settings", "⚙", accent, circle_bg),
         ];
 
@@ -789,56 +794,78 @@ impl QwikrRuntime {
         };
 
         format!(
-            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>New Tab</title>
+            r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>New Tab</title>
 <style>
 :root{{color-scheme:{scheme}}}
 *{{box-sizing:border-box}}
 body{{
-  margin:0;min-height:100vh;background:{bg};color:{text};
-  font-family:"Segoe UI",system-ui,-apple-system,sans-serif;
-  display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px 20px;
+  margin:0;min-height:100vh;color:{text};
+  font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  background:
+    radial-gradient(640px 340px at 32% 18%, {aura1}, transparent 70%),
+    radial-gradient(580px 320px at 72% 24%, {aura2}, transparent 70%),
+    {bg};
+  display:flex;flex-direction:column;align-items:center;justify-content:center;padding:36px 20px;
 }}
-.wrap{{max-width:620px;width:100%;display:flex;flex-direction:column;align-items:center}}
-.wordmark{{font-size:48px;font-weight:700;letter-spacing:-0.03em;margin:0 0 26px;color:{text};user-select:none}}
+.wrap{{max-width:660px;width:100%;display:flex;flex-direction:column;align-items:center}}
+.brand{{display:flex;align-items:center;gap:14px;margin-bottom:28px;user-select:none}}
+.logo{{
+  width:48px;height:48px;border-radius:14px;
+  background:linear-gradient(135deg,#2563eb,#0b57d0 70%,#06b6d4);
+  display:grid;place-items:center;box-shadow:0 8px 22px rgba(37,99,235,.32);
+}}
+.wordmark{{font-size:40px;font-weight:700;letter-spacing:-0.035em;color:{text}}}
 .wordmark span{{color:{accent}}}
 .searchbar{{
-  width:100%;max-width:560px;height:46px;display:flex;align-items:center;gap:12px;
-  background:{input_bg};border:1px solid {input_border};border-radius:24px;padding:0 18px;
-  box-shadow:{input_shadow};margin-bottom:28px
+  width:100%;max-width:580px;height:52px;display:flex;align-items:center;gap:12px;
+  background:{input_bg};border:1px solid {input_border};border-radius:16px;padding:0 18px;
+  box-shadow:{input_shadow};margin-bottom:30px;transition:border-color .15s, box-shadow .15s;
 }}
-.searchbar:hover,.searchbar:focus-within{{box-shadow:0 2px 10px rgba(32,33,36,.22)}}
-.mag{{color:{muted};font-size:16px;user-select:none}}
+.searchbar:focus-within{{border-color:{accent};box-shadow:0 0 0 4px rgba(37,99,235,.14), {input_shadow}}}
+.searchbar svg{{color:{muted};flex-shrink:0}}
 .searchbar input{{
-  flex:1;background:transparent;border:none;outline:none;color:{text};font-size:15px;font-family:inherit
+  flex:1;background:transparent;border:none;outline:none;color:{text};font-size:15.5px;font-family:inherit
 }}
 .searchbar input::placeholder{{color:{muted}}}
-.grid{{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;max-width:560px;margin-bottom:28px}}
+.grid{{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;max-width:600px;margin-bottom:32px}}
 .sc{{
-  width:104px;padding:12px 6px;border-radius:10px;text-decoration:none;color:{text};
-  display:flex;flex-direction:column;align-items:center;gap:10px;transition:background .12s
+  width:106px;padding:12px 6px;border-radius:14px;text-decoration:none;color:{text};
+  display:flex;flex-direction:column;align-items:center;gap:9px;
+  transition:background .14s, transform .14s;
 }}
-.sc:hover{{background:{tile_hover}}}
+.sc:hover{{background:{tile_hover};transform:translateY(-2px)}}
 .circle{{
-  width:48px;height:48px;border-radius:50%;display:grid;place-items:center;font-weight:600;font-size:18px
+  width:50px;height:50px;border-radius:15px;border:1px solid {card_border};
+  display:grid;place-items:center;font-weight:700;font-size:18px;
+  box-shadow:0 2px 8px rgba(15,23,42,.06);
 }}
-.lbl{{font-size:12.5px;text-align:center;max-width:92px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+.lbl{{font-size:12.5px;font-weight:500;text-align:center;max-width:94px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 .pill{{
-  padding:7px 14px;border-radius:999px;background:{pill_bg};border:1px solid {pill_border};
-  font-size:12px;color:{muted};display:flex;gap:8px;align-items:center
+  padding:8px 16px;border-radius:999px;background:{pill_bg};border:1px solid {card_border};
+  font-size:12.5px;font-weight:500;color:{muted};display:flex;gap:10px;align-items:center;
+  backdrop-filter:blur(10px);
 }}
-.dot{{color:#188038}}
+.dot{{width:8px;height:8px;border-radius:50%;background:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.22)}}
 </style></head><body><div class="wrap">
-<div class="wordmark">Qwik<span>r</span></div>
+<div class="brand">
+  <div class="logo">
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round">
+      <circle cx="11.5" cy="11.5" r="6.5"/>
+      <path d="M16 16l4 4" stroke="#bae6fd"/>
+    </svg>
+  </div>
+  <div class="wordmark">Qwik<span>r</span></div>
+</div>
 <form class="searchbar" action="{}" method="get">
-  <span class="mag">&#128269;</span>
-  <input type="text" name="{}" placeholder="Search {} or type a URL" autocomplete="off">
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+  <input type="text" name="{}" placeholder="Search {} or enter a URL" autocomplete="off">
 </form>
 <div class="grid">{tiles_html}</div>
 <div class="pill">
-  <span class="dot">&#9679;</span>
+  <span class="dot"></span>
   <span>Shields Active &bull; {} blocked &bull; {} rules &bull; 0 telemetry</span>
 </div>
-</div></body></html>"#,
+</div></body></html>"##,
             html_escape(base_action),
             param_name,
             self.settings.search_engine.label(),
@@ -849,42 +876,94 @@ body{{
 
     fn render_shields_html(&self) -> String {
         let dark = self.settings.theme == ThemeMode::Dark;
-        let (bg, card, border, text, muted, code_bg, btn_bg, accent) = if dark {
-            (
-                "#202124", "#292a2d", "#3c4043", "#e8eaed", "#9aa0a6", "#303134", "#303134",
-                "#8ab4f8",
-            )
-        } else {
-            (
-                "#f8f9fa", "#ffffff", "#dadce0", "#202124", "#5f6368", "#f1f3f4", "#e8f0fe",
-                "#1a73e8",
+        let (scheme, bg, card, border, text, muted, stat_bg, code_bg, accent, ok_fg, ok_bg) =
+            if dark {
+                (
+                    "dark",
+                    "#0e1015",
+                    "#171a21",
+                    "#272b36",
+                    "#f1f5f9",
+                    "#94a3b8",
+                    "#111318",
+                    "#1f2430",
+                    "#60a5fa",
+                    "#34d399",
+                    "rgba(16,185,129,.14)",
+                )
+            } else {
+                (
+                    "light", "#f6f8fb", "#ffffff", "#e2e6ee", "#0f172a", "#64748b", "#f8fafc",
+                    "#f1f5f9", "#2563eb", "#059669", "#ecfdf5",
+                )
+            };
+        let row = |label: &str, enabled: bool| {
+            let (st, fg, b_bg) = if enabled {
+                ("Active", ok_fg, ok_bg)
+            } else {
+                ("Off", muted, stat_bg)
+            };
+            format!(
+                "<div class='item'><span>{label}</span><span class='badge' style='color:{fg};background:{b_bg}'>{st}</span></div>"
             )
         };
         format!(
-            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Qwikr Shields</title>
-<style>body{{margin:0;padding:36px;background:{bg};color:{text};font-family:"Segoe UI",system-ui,sans-serif}}
-.box{{max-width:660px;margin:0 auto;background:{card};border:1px solid {border};border-radius:12px;padding:24px}}
-li{{margin:9px 0}}code{{background:{code_bg};padding:2px 6px;border-radius:4px}}
-.btn{{display:inline-block;margin-top:12px;padding:9px 16px;border-radius:8px;background:{btn_bg};color:{accent};border:1px solid {border};text-decoration:none;font-size:13px;font-weight:600}}</style></head><body><div class="box">
-<h2>Qwikr Shields &amp; Privacy</h2>
-<ul>
-<li><strong>adblock-rust Engine:</strong> Active ({} filter lines, {} custom files)</li>
-<li><strong>Requests Blocked:</strong> {} | <strong>Allowed:</strong> {}</li>
-<li><strong>HTTPS-Only Upgrades:</strong> {}</li>
-<li><strong>Tracking Parameter Stripping:</strong> {}</li>
-<li><strong>Global Privacy Control (GPC):</strong> {}</li>
-<li><strong>Telemetry &amp; Crash Uploads:</strong> Disabled</li>
-</ul>
+            r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Qwikr Shields</title>
+<style>
+:root{{color-scheme:{scheme}}}
+*{{box-sizing:border-box}}
+body{{margin:0;padding:42px 24px;background:{bg};color:{text};font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}}
+.wrap{{max-width:720px;margin:0 auto}}
+.hero{{display:flex;align-items:center;gap:14px;margin-bottom:22px}}
+.emblem{{width:44px;height:44px;border-radius:12px;background:{ok_bg};color:{ok_fg};display:grid;place-items:center;border:1px solid {border}}}
+h1{{font-size:24px;font-weight:700;margin:0;letter-spacing:-0.02em}}
+.sub{{font-size:13px;color:{muted};margin-top:2px}}
+.stats{{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px}}
+.stat{{background:{card};border:1px solid {border};border-radius:14px;padding:16px}}
+.stat-v{{font-size:24px;font-weight:700;letter-spacing:-0.02em}}
+.stat-l{{font-size:12px;color:{muted};margin-top:4px}}
+.card{{background:{card};border:1px solid {border};border-radius:14px;overflow:hidden;margin-bottom:18px}}
+.item{{display:flex;align-items:center;justify-content:space-between;padding:13px 18px;border-bottom:1px solid {border};font-size:13.5px}}
+.item:last-child{{border-bottom:none}}
+.badge{{font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px}}
+.btn{{display:inline-flex;align-items:center;gap:8px;padding:10px 18px;border-radius:10px;background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;text-decoration:none;font-size:13.5px;font-weight:600;box-shadow:0 4px 14px rgba(37,99,235,.28)}}
+code{{background:{code_bg};padding:2px 7px;border-radius:5px;font-size:12px}}
+</style></head><body><div class="wrap">
+<div class="hero">
+  <div class="emblem">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.5-3 8-7 9-4-1-7-4.5-7-9V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+  </div>
+  <div><h1>Qwikr Shields</h1><div class="sub">Zero-telemetry native adblocking powered by adblock-rust</div></div>
+</div>
+<div class="stats">
+  <div class="stat"><div class="stat-v" style="color:{ok_fg}">{}</div><div class="stat-l">Blocked</div></div>
+  <div class="stat"><div class="stat-v">{}</div><div class="stat-l">Allowed</div></div>
+  <div class="stat"><div class="stat-v" style="color:{accent}">{}</div><div class="stat-l">Filter Lines</div></div>
+  <div class="stat"><div class="stat-v">{}</div><div class="stat-l">Custom Lists</div></div>
+</div>
+<div class="card">
+  {}
+  {}
+  {}
+  {}
+</div>
 <a class="btn" href="qwikr://update-filters">Download / Update EasyList &amp; EasyPrivacy</a>
-<p style="color:{muted};font-size:13px;margin-top:14px">Drop custom EasyList/EasyPrivacy <code>.txt</code> files into <code>{}</code> to load them automatically.</p>
-</div></body></html>"#,
-            self.adblock.rule_line_count(),
-            self.adblock.custom_list_count(),
+<p style="color:{muted};font-size:12.5px;margin-top:14px">Drop custom EasyList/EasyPrivacy <code>.txt</code> files into <code>{}</code> to load automatically.</p>
+</div></body></html>"##,
             self.adblock.blocked_count(),
             self.adblock.allowed_count(),
-            self.settings.privacy.https_only,
-            self.settings.privacy.strip_tracking_params,
-            self.settings.privacy.send_global_privacy_control,
+            self.adblock.rule_line_count(),
+            self.adblock.custom_list_count(),
+            row("HTTPS-Only Upgrades", self.settings.privacy.https_only),
+            row(
+                "Tracking Parameter Stripping",
+                self.settings.privacy.strip_tracking_params,
+            ),
+            row(
+                "Global Privacy Control (Sec-GPC: 1)",
+                self.settings.privacy.send_global_privacy_control,
+            ),
+            row("Telemetry & Crash Uploads", false),
             html_escape(&self.store.filters_dir().display().to_string()),
         )
     }
@@ -894,65 +973,59 @@ li{{margin:9px 0}}code{{background:{code_bg};padding:2px 6px;border-radius:4px}}
         let (
             scheme,
             bg,
+            nav_bg,
             card,
             border,
             text,
             muted,
             nav_hover,
-            pill_bg,
+            track_bg,
+            thumb_bg,
             accent,
-            accent_bg,
-            code_bg,
             ok_fg,
             ok_bg,
+            code_bg,
         ) = if dark {
             (
                 "dark",
-                "#202124",
-                "#292a2d",
-                "#3c4043",
-                "#e8eaed",
-                "#9aa0a6",
-                "#2c2e33",
-                "#303134",
-                "#8ab4f8",
-                "rgba(138,180,248,.16)",
-                "#303134",
-                "#81c995",
-                "rgba(129,201,149,.16)",
+                "#0e1015",
+                "#111318",
+                "#171a21",
+                "#272b36",
+                "#f1f5f9",
+                "#94a3b8",
+                "#1b1f29",
+                "#0e1015",
+                "#2563eb",
+                "#60a5fa",
+                "#34d399",
+                "rgba(16,185,129,.14)",
+                "#1f2430",
             )
         } else {
             (
-                "light", "#f1f3f4", "#ffffff", "#dadce0", "#202124", "#5f6368", "#e8eaed",
-                "#f1f3f4", "#0b57d0", "#e8f0fe", "#f1f3f4", "#137333", "#e6f4ea",
+                "light", "#f6f8fb", "#eef1f6", "#ffffff", "#e2e6ee", "#0f172a", "#64748b",
+                "#e4e8f0", "#eef1f6", "#2563eb", "#2563eb", "#059669", "#ecfdf5", "#f1f5f9",
             )
         };
 
-        let btn = |href: &str, label: &str, active: bool| {
+        let seg_btn = |href: &str, label: &str, active: bool| {
             let style = if active {
-                format!(
-                    "background:{accent_bg};border-color:{accent};color:{accent};font-weight:600"
-                )
+                format!("background:{thumb_bg};color:#fff;font-weight:600;box-shadow:0 2px 6px rgba(37,99,235,.25)")
             } else {
-                format!("background:{pill_bg};border-color:{border};color:{text}")
+                format!("background:transparent;color:{muted};font-weight:500")
             };
-            format!("<a class='btn' style='{style}' href='{href}'>{label}</a>")
+            format!("<a class='seg' style='{style}' href='{href}'>{label}</a>")
         };
 
         let toggle_row = |key: &str, title: &str, desc: &str, enabled: bool| {
-            let (lbl, st) = if enabled {
-                (
-                    "ON",
-                    format!("background:{accent};color:#fff;border-color:{accent}"),
-                )
+            let (sw_bg, knob_x) = if enabled {
+                (accent, "18px")
             } else {
-                (
-                    "OFF",
-                    format!("background:{pill_bg};color:{muted};border-color:{border}"),
-                )
+                (border, "2px")
             };
             format!(
-                "<div class='item'><div><div class='it-title'>{title}</div><div class='it-desc'>{desc}</div></div><a class='toggle' style='{st}' href='qwikr://toggle-privacy?key={key}'>{lbl}</a></div>"
+                "<div class='item'><div><div class='it-title'>{title}</div><div class='it-desc'>{desc}</div></div><a class='sw' style='background:{sw_bg}' href='qwikr://toggle-privacy?key={key}' aria-label='{title}'><span class='knob' style='transform:translateX({knob_x})'></span></a></div>"
             )
         };
 
@@ -966,7 +1039,7 @@ li{{margin:9px 0}}code{{background:{code_bg};padding:2px 6px;border-radius:4px}}
                 let badge = if active {
                     format!("<span class='badge' style='color:{ok_fg};background:{ok_bg}'>Default</span>")
                 } else {
-                    format!("<a class='btn' href='qwikr://set-profile?id={}'>Set Default</a>", c.id)
+                    format!("<a class='ghost-btn' href='qwikr://set-profile?id={}'>Set Default</a>", c.id)
                 };
                 format!(
                     "<div class='item'><div class='prof'><span class='dot' style='background:#{:06x}'></span><div><div class='it-title'>{}</div><div class='it-desc'>Isolated cookies, storage &amp; cache</div></div></div>{badge}</div>",
@@ -986,50 +1059,54 @@ li{{margin:9px 0}}code{{background:{code_bg};padding:2px 6px;border-radius:4px}}
 <style>
 :root{{color-scheme:{scheme}}}
 *{{box-sizing:border-box}}
-body{{margin:0;background:{bg};color:{text};font-family:"Segoe UI",system-ui,sans-serif}}
+body{{margin:0;background:{bg};color:{text};font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}}
 .layout{{display:flex;min-height:100vh}}
-.nav{{width:240px;flex-shrink:0;padding:24px 12px;position:sticky;top:0;height:100vh;overflow-y:auto}}
-.nav h1{{font-size:20px;font-weight:600;margin:0 12px 18px}}
-.nav a{{display:block;padding:9px 14px;border-radius:999px;color:{text};text-decoration:none;font-size:13.5px;margin-bottom:2px}}
+.nav{{width:248px;flex-shrink:0;background:{nav_bg};border-right:1px solid {border};padding:26px 14px;position:sticky;top:0;height:100vh;overflow-y:auto}}
+.nav h1{{font-size:19px;font-weight:700;letter-spacing:-0.02em;margin:0 12px 20px}}
+.nav a{{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:10px;color:{text};text-decoration:none;font-size:13.5px;font-weight:500;margin-bottom:3px;transition:background .12s}}
 .nav a:hover{{background:{nav_hover}}}
-.main{{flex:1;max-width:780px;padding:28px 32px 60px}}
-.sec{{margin-bottom:26px}}
-.sec h2{{font-size:14.5px;font-weight:600;margin:0 0 10px 4px;color:{muted};text-transform:uppercase;letter-spacing:.03em}}
-.card{{background:{card};border:1px solid {border};border-radius:12px;overflow:hidden}}
-.item{{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 18px;border-bottom:1px solid {border}}}
+.nav svg{{color:{muted};flex-shrink:0}}
+.main{{flex:1;max-width:800px;padding:32px 38px 64px}}
+.sec{{margin-bottom:28px}}
+.sec h2{{font-size:12px;font-weight:700;margin:0 0 10px 4px;color:{muted};text-transform:uppercase;letter-spacing:.06em}}
+.card{{background:{card};border:1px solid {border};border-radius:14px;overflow:hidden;box-shadow:0 1px 3px rgba(15,23,42,.04)}}
+.item{{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:15px 20px;border-bottom:1px solid {border}}}
 .item:last-child{{border-bottom:none}}
-.it-title{{font-size:14px;font-weight:500}}
+.it-title{{font-size:14px;font-weight:600}}
 .it-desc{{font-size:12.5px;color:{muted};margin-top:2px}}
-.row{{display:flex;gap:8px;flex-wrap:wrap}}
-.btn{{display:inline-block;padding:7px 13px;border-radius:8px;border:1px solid {border};text-decoration:none;font-size:13px;color:{text};background:{pill_bg}}}
-.btn:hover{{border-color:{accent}}}
-.toggle{{display:inline-block;min-width:54px;text-align:center;padding:5px 12px;border-radius:999px;border:1px solid;text-decoration:none;font-size:12px;font-weight:600}}
+.seg-track{{display:inline-flex;gap:3px;padding:3px;border-radius:10px;background:{track_bg};border:1px solid {border};flex-wrap:wrap}}
+.seg{{padding:6px 12px;border-radius:7px;text-decoration:none;font-size:12.5px;transition:all .12s}}
+.ghost-btn{{display:inline-block;padding:6px 13px;border-radius:8px;border:1px solid {border};text-decoration:none;font-size:12.5px;font-weight:500;color:{text};background:{track_bg}}}
+.ghost-btn:hover{{border-color:{accent};color:{accent}}}
+.sw{{display:inline-flex;align-items:center;width:40px;height:22px;border-radius:999px;flex-shrink:0;transition:background .15s;text-decoration:none}}
+.knob{{width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .15s}}
 .prof{{display:flex;align-items:center;gap:12px}}
-.dot{{width:12px;height:12px;border-radius:50%;flex-shrink:0}}
+.dot{{width:12px;height:12px;border-radius:50%;flex-shrink:0;box-shadow:0 0 0 3px rgba(37,99,235,.14)}}
 .badge{{font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px}}
-code{{background:{code_bg};padding:2px 6px;border-radius:4px;font-size:12px}}
+.row{{display:flex;gap:8px;flex-wrap:wrap}}
+code{{background:{code_bg};padding:2px 7px;border-radius:5px;font-size:12px}}
 </style></head><body><div class="layout">
 <nav class="nav">
   <h1>Settings</h1>
-  <a href="#profiles">You &amp; profiles</a>
-  <a href="#appearance">Appearance</a>
-  <a href="#search">Search engine</a>
-  <a href="#privacy">Privacy &amp; security</a>
-  <a href="#performance">Performance</a>
-  <a href="#startup">On startup</a>
-  <a href="#system">System &amp; about</a>
+  <a href="#profiles"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6 8-6s8 2 8 6"/></svg>You &amp; profiles</a>
+  <a href="#appearance"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="13.5" cy="6.5" r="2.5"/><path d="M12 3a9 9 0 1 0 9 9c0-1.5-1.2-2.5-2.5-2.5H16"/></svg>Appearance</a>
+  <a href="#search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Search engine</a>
+  <a href="#privacy"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 3v6c0 4.5-3 8-7 9-4-1-7-4.5-7-9V6l7-3z"/></svg>Privacy &amp; security</a>
+  <a href="#performance"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>Performance</a>
+  <a href="#startup"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 4 20 12 6 20 6 4"/></svg>On startup</a>
+  <a href="#system"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System &amp; about</a>
 </nav>
 <main class="main">
   <section id="profiles" class="sec"><h2>You &amp; Profiles</h2><div class="card">{profiles_html}</div></section>
   <section id="appearance" class="sec"><h2>Appearance</h2><div class="card">
-    <div class="item"><div><div class="it-title">Theme</div><div class="it-desc">Synced with window chrome and websites</div></div>
-      <div class="row">{}{}</div></div>
-    <div class="item"><div><div class="it-title">Tab strip layout</div><div class="it-desc">Chrome horizontal tabs by default, or toggle vertical sidebar (Ctrl+B)</div></div>
-      <div class="row">{}{}</div></div>
+    <div class="item"><div><div class="it-title">Theme</div><div class="it-desc">Synced across chrome, internal pages, and websites</div></div>
+      <div class="seg-track">{}{}</div></div>
+    <div class="item"><div><div class="it-title">Tab strip layout</div><div class="it-desc">Chrome horizontal tabs by default, or vertical sidebar (Ctrl+B)</div></div>
+      <div class="seg-track">{}{}</div></div>
   </div></section>
   <section id="search" class="sec"><h2>Search Engine</h2><div class="card">
-    <div class="item"><div><div class="it-title">Default address bar search</div><div class="it-desc">Current: {}</div></div>
-      <div class="row">{}{}{}{}</div></div>
+    <div class="item"><div><div class="it-title">Default address bar search</div><div class="it-desc">Active: {}</div></div>
+      <div class="seg-track">{}{}{}{}</div></div>
   </div></section>
   <section id="privacy" class="sec"><h2>Privacy &amp; Security</h2><div class="card">
     {}
@@ -1039,17 +1116,17 @@ code{{background:{code_bg};padding:2px 6px;border-radius:4px;font-size:12px}}
     {}
     {}
     <div class="item"><div><div class="it-title">Adblocker &amp; filter lists</div><div class="it-desc">adblock-rust ({} lines, {} custom files, {} blocked)</div></div>
-      <a class="btn" href="qwikr://shields">Open Shields</a></div>
+      <a class="ghost-btn" href="qwikr://shields">Open Shields</a></div>
     <div class="item"><div><div class="it-title">Delete browsing data</div><div class="it-desc">Clear saved session tabs or local bookmarks immediately</div></div>
-      <div class="row"><a class="btn" href="qwikr://action?clear-session">Clear Session</a><a class="btn" href="qwikr://action?clear-bookmarks">Clear Bookmarks</a></div></div>
+      <div class="row"><a class="ghost-btn" href="qwikr://action?clear-session">Clear Session</a><a class="ghost-btn" href="qwikr://action?clear-bookmarks">Clear Bookmarks</a></div></div>
   </div></section>
   <section id="performance" class="sec"><h2>Performance</h2><div class="card">
-    <div class="item"><div><div class="it-title">Memory Saver (tab hibernation)</div><div class="it-desc">Release RAM from idle unpinned background tabs</div></div>
-      <div class="row">{}{}{}{}{}</div></div>
+    <div class="item"><div><div class="it-title">Memory Saver</div><div class="it-desc">Hibernate idle unpinned background tabs to free RAM</div></div>
+      <div class="seg-track">{}{}{}{}{}</div></div>
   </div></section>
   <section id="startup" class="sec"><h2>On Startup</h2><div class="card">
-    <div class="item"><div><div class="it-title">When Qwikr starts</div><div class="it-desc">Choose whether to restore open tabs or start fresh</div></div>
-      <div class="row">{}{}</div></div>
+    <div class="item"><div><div class="it-title">When Qwikr launches</div><div class="it-desc">Restore open tabs or begin on the New Tab page</div></div>
+      <div class="seg-track">{}{}</div></div>
   </div></section>
   <section id="system" class="sec"><h2>System &amp; About Qwikr</h2><div class="card">
     <div class="item"><div><div class="it-title">Qwikr v{version}</div><div class="it-desc">Windows 10/11 native Rust shell &bull; Zero telemetry</div></div><span class="badge" style="color:{ok_fg};background:{ok_bg}">Up to date</span></div>
@@ -1057,92 +1134,92 @@ code{{background:{code_bg};padding:2px 6px;border-radius:4px;font-size:12px}}
     <div class="item"><div><div class="it-title">Local Profile Directory</div><div class="it-desc"><code>{}</code></div></div></div>
   </div></section>
 </main></div></body></html>"##,
-            btn("qwikr://set-theme?mode=light", "Light", !dark),
-            btn("qwikr://set-theme?mode=dark", "Dark", dark),
-            btn(
+            seg_btn("qwikr://set-theme?mode=light", "Light", !dark),
+            seg_btn("qwikr://set-theme?mode=dark", "Dark", dark),
+            seg_btn(
                 "qwikr://set-layout?mode=horizontal",
-                "Horizontal (Chrome)",
-                !self.settings.show_vertical_sidebar
+                "Horizontal",
+                !self.settings.show_vertical_sidebar,
             ),
-            btn(
+            seg_btn(
                 "qwikr://set-layout?mode=vertical",
-                "Vertical Sidebar",
-                self.settings.show_vertical_sidebar
+                "Vertical",
+                self.settings.show_vertical_sidebar,
             ),
             self.settings.search_engine.label(),
-            btn(
+            seg_btn(
                 "qwikr://set-search?engine=duckduckgo",
                 "DuckDuckGo",
-                self.settings.search_engine == SearchEngine::DuckDuckGo
+                self.settings.search_engine == SearchEngine::DuckDuckGo,
             ),
-            btn(
+            seg_btn(
                 "qwikr://set-search?engine=brave",
-                "Brave Search",
-                self.settings.search_engine == SearchEngine::BraveSearch
+                "Brave",
+                self.settings.search_engine == SearchEngine::BraveSearch,
             ),
-            btn(
+            seg_btn(
                 "qwikr://set-search?engine=startpage",
                 "Startpage",
-                self.settings.search_engine == SearchEngine::Startpage
+                self.settings.search_engine == SearchEngine::Startpage,
             ),
-            btn(
+            seg_btn(
                 "qwikr://set-search?engine=google",
                 "Google",
-                self.settings.search_engine == SearchEngine::Google
+                self.settings.search_engine == SearchEngine::Google,
             ),
             toggle_row(
                 "https_only",
                 "HTTPS-Only Mode",
                 "Upgrade remote http:// URLs to https:// (localhost exempt)",
-                priv_cfg.https_only
+                priv_cfg.https_only,
             ),
             toggle_row(
                 "strip_tracking_params",
                 "Strip tracking parameters",
                 "Remove utm_*, fbclid, gclid and similar tokens",
-                priv_cfg.strip_tracking_params
+                priv_cfg.strip_tracking_params,
             ),
             toggle_row(
                 "block_third_party_cookies",
                 "Block third-party cookies",
                 "Prevent cross-site cookie tracking",
-                priv_cfg.block_third_party_cookies
+                priv_cfg.block_third_party_cookies,
             ),
             toggle_row(
                 "partition_storage_by_site",
                 "Partition storage by site",
                 "Isolate site storage per top-level site & container",
-                priv_cfg.partition_storage_by_site
+                priv_cfg.partition_storage_by_site,
             ),
             toggle_row(
                 "send_global_privacy_control",
                 "Global Privacy Control (GPC)",
                 "Send Sec-GPC: 1 header & navigator.globalPrivacyControl",
-                priv_cfg.send_global_privacy_control
+                priv_cfg.send_global_privacy_control,
             ),
             toggle_row(
                 "randomize_fingerprint_surfaces",
                 "Fingerprint protection",
                 "Reduce cross-site browser fingerprinting",
-                priv_cfg.randomize_fingerprint_surfaces
+                priv_cfg.randomize_fingerprint_surfaces,
             ),
             self.adblock.rule_line_count(),
             self.adblock.custom_list_count(),
             self.adblock.blocked_count(),
-            btn("qwikr://set-hibernate?secs=0", "Off", hib == 0),
-            btn("qwikr://set-hibernate?secs=60", "1m", hib == 60),
-            btn("qwikr://set-hibernate?secs=300", "5m", hib == 300),
-            btn("qwikr://set-hibernate?secs=900", "15m", hib == 900),
-            btn("qwikr://set-hibernate?secs=1800", "30m", hib == 1800),
-            btn(
+            seg_btn("qwikr://set-hibernate?secs=0", "Off", hib == 0),
+            seg_btn("qwikr://set-hibernate?secs=60", "1m", hib == 60),
+            seg_btn("qwikr://set-hibernate?secs=300", "5m", hib == 300),
+            seg_btn("qwikr://set-hibernate?secs=900", "15m", hib == 900),
+            seg_btn("qwikr://set-hibernate?secs=1800", "30m", hib == 1800),
+            seg_btn(
                 "qwikr://set-startup?mode=restore",
-                "Continue where you left off",
-                self.settings.restore_last_session
+                "Continue",
+                self.settings.restore_last_session,
             ),
-            btn(
+            seg_btn(
                 "qwikr://set-startup?mode=newtab",
-                "Open New Tab page",
-                !self.settings.restore_last_session
+                "New Tab",
+                !self.settings.restore_last_session,
             ),
             self.windows_profile.app_container_isolation,
             self.windows_profile.job_object_kill_on_close,

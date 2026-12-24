@@ -108,12 +108,12 @@ const CMD_MENU_SIDEBAR: usize = 3007;
 const CMD_MENU_SETTINGS: usize = 3008;
 
 // GDI COLORREF = 0x00BBGGRR
-const GDI_LIGHT_OMNIBOX: u32 = 0x00F8_F3EF; // #EFF3F8
+const GDI_LIGHT_OMNIBOX: u32 = 0x00F8_F5F3; // #F3F5F8
 const GDI_LIGHT_OMNIBOX_FOCUS: u32 = 0x00FF_FFFF; // #FFFFFF
-const GDI_LIGHT_TEXT: u32 = 0x001F_1F1F; // #1F1F1F
-const GDI_DARK_OMNIBOX: u32 = 0x0024_2120; // #202124
-const GDI_DARK_OMNIBOX_FOCUS: u32 = 0x0039_3632; // #323639
-const GDI_DARK_TEXT: u32 = 0x00ED_EAE8; // #E8EAED
+const GDI_LIGHT_TEXT: u32 = 0x002A_170F; // #0F172A
+const GDI_DARK_OMNIBOX: u32 = 0x0018_1311; // #111318
+const GDI_DARK_OMNIBOX_FOCUS: u32 = 0x0021_1A17; // #171A21
+const GDI_DARK_TEXT: u32 = 0x00F9_F5F1; // #F1F5F9
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HitAction {
@@ -169,52 +169,52 @@ impl Palette {
     fn for_theme(theme: ThemeMode) -> Self {
         match theme {
             ThemeMode::Light => Self {
-                strip_bg: 0xDFE3EC,
+                strip_bg: 0xEEF1F6,
                 toolbar_bg: 0xFFFFFF,
-                tab_hover: 0xD2D8E4,
-                tab_divider: 0xC4CAD6,
-                omnibox_bg: 0xEFF3F8,
+                tab_hover: 0xE2E7F0,
+                tab_divider: 0xD3DAE5,
+                omnibox_bg: 0xF3F5F8,
                 omnibox_focus_bg: 0xFFFFFF,
-                omnibox_ring: 0x0B57D0,
-                border: 0xE0E3E7,
-                text: 0x1F1F1F,
-                muted: 0x444746,
-                hover_pill: 0xEFF1F5,
-                accent: 0x0B57D0,
-                green: 0x137333,
-                green_bg: 0xE6F4EA,
-                red: 0xC5221F,
-                red_bg: 0xFCE8E6,
-                gold: 0xE37400,
-                purple: 0x7627BB,
-                purple_bg: 0xF3E8FD,
+                omnibox_ring: 0x2563EB,
+                border: 0xE2E6EE,
+                text: 0x0F172A,
+                muted: 0x64748B,
+                hover_pill: 0xEEF2F7,
+                accent: 0x2563EB,
+                green: 0x059669,
+                green_bg: 0xECFDF5,
+                red: 0xDC2626,
+                red_bg: 0xFEF2F2,
+                gold: 0xF59E0B,
+                purple: 0x7C3AED,
+                purple_bg: 0xF5F3FF,
                 close_win_hover: 0xC42B1C,
-                sidebar_bg: 0xF3F5F9,
+                sidebar_bg: 0xF6F8FB,
                 sidebar_card: 0xFFFFFF,
             },
             ThemeMode::Dark => Self {
-                strip_bg: 0x1F2024,
-                toolbar_bg: 0x323639,
-                tab_hover: 0x2B2D31,
-                tab_divider: 0x3C4043,
-                omnibox_bg: 0x202124,
-                omnibox_focus_bg: 0x323639,
-                omnibox_ring: 0x8AB4F8,
-                border: 0x3C4043,
-                text: 0xE8EAED,
-                muted: 0x9AA0A6,
-                hover_pill: 0x3C4043,
-                accent: 0x8AB4F8,
-                green: 0x81C995,
-                green_bg: 0x1E3325,
-                red: 0xF28B82,
-                red_bg: 0x3C2220,
-                gold: 0xFDD663,
-                purple: 0xC58AF9,
-                purple_bg: 0x2E223D,
+                strip_bg: 0x0E1015,
+                toolbar_bg: 0x171A21,
+                tab_hover: 0x1B1F29,
+                tab_divider: 0x272B36,
+                omnibox_bg: 0x111318,
+                omnibox_focus_bg: 0x171A21,
+                omnibox_ring: 0x60A5FA,
+                border: 0x272B36,
+                text: 0xF1F5F9,
+                muted: 0x94A3B8,
+                hover_pill: 0x232836,
+                accent: 0x60A5FA,
+                green: 0x34D399,
+                green_bg: 0x102922,
+                red: 0xF87171,
+                red_bg: 0x2E181B,
+                gold: 0xFBBF24,
+                purple: 0xA78BFA,
+                purple_bg: 0x211A36,
                 close_win_hover: 0xC42B1C,
-                sidebar_bg: 0x202124,
-                sidebar_card: 0x323639,
+                sidebar_bg: 0x111318,
+                sidebar_card: 0x171A21,
             },
         }
     }
@@ -1957,11 +1957,12 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
                     right: x1 as f32,
                     bottom: (strip_h + s(8)) as f32,
                 },
-                radiusX: sf(9.0),
-                radiusY: sf(9.0),
+                radiusX: sf(10.0),
+                radiusY: sf(10.0),
             };
             unsafe {
                 target.FillRoundedRectangle(&active_rr, &b_toolbar);
+                target.DrawRoundedRectangle(&active_rr, &b_border, 1.0, stroke_round);
             }
         } else {
             if is_hover {
@@ -2251,8 +2252,20 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
     // Center Chrome Pill Omnibox
     let (pill_rect, _) = compute_omnibox_bounds(client.right, dpi);
     let omnibox_focused = unsafe { GetFocus() } == state.omnibox;
-    let pill_rr = rounded_f(pill_rect, sf(16.0));
+    let pill_rr = rounded_f(pill_rect, sf(12.0));
     unsafe {
+        if omnibox_focused {
+            let glow_rr = rounded_f(
+                RECT {
+                    left: pill_rect.left - s(2),
+                    top: pill_rect.top - s(2),
+                    right: pill_rect.right + s(2),
+                    bottom: pill_rect.bottom + s(2),
+                },
+                sf(14.0),
+            );
+            target.DrawRoundedRectangle(&glow_rr, &b_accent_bg, sf(3.2), stroke_round);
+        }
         target.FillRoundedRectangle(
             &pill_rr,
             if omnibox_focused {
@@ -2261,9 +2274,12 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
                 &b_omnibox
             },
         );
-        if omnibox_focused {
-            target.DrawRoundedRectangle(&pill_rr, &b_ring, sf(1.8), stroke_round);
-        }
+        target.DrawRoundedRectangle(
+            &pill_rr,
+            if omnibox_focused { &b_ring } else { &b_border },
+            if omnibox_focused { sf(1.4) } else { 1.0 },
+            stroke_round,
+        );
     }
 
     // Lock / Info icon inside left of pill
@@ -2335,24 +2351,43 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
         right: rx + s(86),
         bottom: py + pill_h,
     };
-    let sh_rr = rounded_f(sh_rect, sf(14.0));
+    let sh_rr = rounded_f(sh_rect, sf(10.0));
+    let sh_fg = if shields_on { &b_green } else { &b_red };
     unsafe {
         target.FillRoundedRectangle(&sh_rr, if shields_on { &b_green_bg } else { &b_red_bg });
-        if state.hover_action == HitAction::Shields {
-            target.DrawRoundedRectangle(
-                &sh_rr,
-                if shields_on { &b_green } else { &b_red },
-                1.0,
-                stroke_round,
-            );
-        }
+        target.DrawRoundedRectangle(
+            &sh_rr,
+            if state.hover_action == HitAction::Shields {
+                sh_fg
+            } else {
+                &b_border
+            },
+            1.0,
+            stroke_round,
+        );
     }
+    draw_shield_d2d(
+        &state.d2d.factory,
+        &target,
+        (
+            sh_rect.left as f32 + sf(15.0),
+            (sh_rect.top + sh_rect.bottom) as f32 * 0.5,
+        ),
+        sf(6.2),
+        sh_fg,
+        stroke_round,
+    );
     draw_d2d_text(
         &target,
-        &state.d2d.fmt_center,
+        &state.d2d.fmt_small,
         &shield_label,
-        sh_rect,
-        if shields_on { &b_green } else { &b_red },
+        RECT {
+            left: sh_rect.left + s(25),
+            top: sh_rect.top,
+            right: sh_rect.right - s(6),
+            bottom: sh_rect.bottom,
+        },
+        sh_fg,
     );
     state.hit_rects.push(HitRect {
         rect: sh_rect,
@@ -2366,12 +2401,19 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
         bottom: py + pill_h,
     };
     let b_cont = make_brush(&target, container_color_hex, 1.0).unwrap();
-    let ct_rr = rounded_f(ct_rect, sf(14.0));
+    let ct_rr = rounded_f(ct_rect, sf(10.0));
     unsafe {
         target.FillRoundedRectangle(&ct_rr, &b_omnibox);
-        if state.hover_action == HitAction::Container {
-            target.DrawRoundedRectangle(&ct_rr, &b_border, 1.0, stroke_round);
-        }
+        target.DrawRoundedRectangle(
+            &ct_rr,
+            if state.hover_action == HitAction::Container {
+                &b_accent
+            } else {
+                &b_border
+            },
+            1.0,
+            stroke_round,
+        );
         target.FillEllipse(
             &D2D1_ELLIPSE {
                 point: pt(
@@ -2658,6 +2700,55 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
 
     unsafe {
         let _ = EndPaint(state.hwnd, &ps);
+    }
+}
+
+fn draw_shield_d2d(
+    factory: &ID2D1Factory,
+    target: &ID2D1HwndRenderTarget,
+    center: (f32, f32),
+    r: f32,
+    brush: &ID2D1SolidColorBrush,
+    stroke_style: Option<&ID2D1StrokeStyle>,
+) {
+    let (cx, cy) = center;
+    let Ok(geo) = (unsafe { factory.CreatePathGeometry() }) else {
+        return;
+    };
+    let Ok(sink) = (unsafe { geo.Open() }) else {
+        return;
+    };
+    let pts = [
+        Vector2 { X: cx, Y: cy - r },
+        Vector2 {
+            X: cx + r * 0.85,
+            Y: cy - r * 0.55,
+        },
+        Vector2 {
+            X: cx + r * 0.78,
+            Y: cy + r * 0.25,
+        },
+        Vector2 {
+            X: cx,
+            Y: cy + r * 0.95,
+        },
+        Vector2 {
+            X: cx - r * 0.78,
+            Y: cy + r * 0.25,
+        },
+        Vector2 {
+            X: cx - r * 0.85,
+            Y: cy - r * 0.55,
+        },
+    ];
+    unsafe {
+        sink.BeginFigure(pts[0], D2D1_FIGURE_BEGIN_FILLED);
+        for p in &pts[1..] {
+            sink.AddLine(*p);
+        }
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        let _ = sink.Close();
+        target.DrawGeometry(&geo, brush, 1.4, stroke_style);
     }
 }
 
