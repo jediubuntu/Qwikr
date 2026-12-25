@@ -691,41 +691,47 @@ impl QwikrRuntime {
             pill_bg,
             card_border,
             accent,
+            ok_fg,
+            ok_bg,
         ) = if dark {
             (
                 "dark",
                 "#0e1015",
                 "#f1f5f9",
                 "#94a3b8",
-                "rgba(23,26,33,.92)",
+                "#171a21",
                 "#272b36",
-                "0 10px 32px rgba(0,0,0,.45)",
+                "0 8px 24px rgba(0,0,0,.38)",
                 "#171a21",
                 "#1f2430",
-                "rgba(23,26,33,.82)",
+                "#171a21",
                 "#272b36",
                 "#60a5fa",
+                "#34d399",
+                "rgba(16,185,129,.16)",
             )
         } else {
             (
                 "light",
-                "#f6f8fb",
-                "#0f172a",
-                "#64748b",
+                "#f5f7fa",
+                "#1d1d1f",
+                "#6e6e73",
                 "#ffffff",
-                "#e2e6ee",
-                "0 8px 28px rgba(15,23,42,.08), 0 1px 2px rgba(15,23,42,.04)",
+                "#e3e7ee",
+                "0 6px 24px rgba(15,23,42,.06), 0 1px 2px rgba(15,23,42,.04)",
                 "#ffffff",
-                "#eef2f7",
-                "rgba(255,255,255,.85)",
-                "#e2e6ee",
-                "#2563eb",
+                "#e8ecf2",
+                "#e6f4ea",
+                "#e3e7ee",
+                "#0b57d0",
+                "#137333",
+                "#e6f4ea",
             )
         };
-        let (aura1, aura2) = if dark {
-            ("rgba(59,130,246,.16)", "rgba(124,58,237,.12)")
+        let aura = if dark {
+            "rgba(59,130,246,.10)"
         } else {
-            ("rgba(37,99,235,.10)", "rgba(14,165,233,.09)")
+            "rgba(11,87,208,.055)"
         };
 
         let mut tiles = vec![
@@ -794,78 +800,85 @@ impl QwikrRuntime {
         };
 
         format!(
-            r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>New Tab</title>
+            r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>New Tab</title>
 <style>
 :root{{color-scheme:{scheme}}}
 *{{box-sizing:border-box}}
+html{{scrollbar-gutter:stable}}
 body{{
-  margin:0;min-height:100vh;color:{text};
-  font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
-  background:
-    radial-gradient(640px 340px at 32% 18%, {aura1}, transparent 70%),
-    radial-gradient(580px 320px at 72% 24%, {aura2}, transparent 70%),
-    {bg};
-  display:flex;flex-direction:column;align-items:center;justify-content:center;padding:36px 20px;
+  margin:0;min-block-size:100dvh;color:{text};
+  font-family:"Segoe UI Variable Text",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+  background:radial-gradient(760px 380px at 50% 0%, {aura}, transparent 72%), {bg};
+  display:grid;place-items:safe center;padding:32px 24px;
 }}
-.wrap{{max-width:660px;width:100%;display:flex;flex-direction:column;align-items:center}}
-.brand{{display:flex;align-items:center;gap:14px;margin-bottom:28px;user-select:none}}
+.wrap{{inline-size:100%;max-inline-size:680px;display:flex;flex-direction:column;align-items:center;container-type:inline-size}}
+.brand{{display:flex;align-items:center;gap:14px;margin-block-end:28px;user-select:none}}
 .logo{{
-  width:48px;height:48px;border-radius:14px;
-  background:linear-gradient(135deg,#2563eb,#0b57d0 70%,#06b6d4);
-  display:grid;place-items:center;box-shadow:0 8px 22px rgba(37,99,235,.32);
+  inline-size:52px;block-size:52px;border-radius:16px;
+  background:linear-gradient(145deg,#0b57d0,#1a73e8);
+  display:grid;place-items:center;box-shadow:0 8px 20px rgba(11,87,208,.22);
 }}
-.wordmark{{font-size:40px;font-weight:700;letter-spacing:-0.035em;color:{text}}}
+.logo svg{{display:block}}
+.wordmark{{font-family:"Segoe UI Variable Display",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:clamp(2rem,1.5rem + 1.5vw,2.5rem);font-weight:700;letter-spacing:-0.03em;color:{text}}}
 .wordmark span{{color:{accent}}}
 .searchbar{{
-  width:100%;max-width:580px;height:52px;display:flex;align-items:center;gap:12px;
-  background:{input_bg};border:1px solid {input_border};border-radius:16px;padding:0 18px;
-  box-shadow:{input_shadow};margin-bottom:30px;transition:border-color .15s, box-shadow .15s;
+  inline-size:100%;max-inline-size:600px;block-size:56px;display:flex;align-items:center;gap:14px;
+  background:{input_bg};border:1px solid {input_border};border-radius:28px;padding-inline:22px;
+  box-shadow:{input_shadow};margin-block-end:36px;transition:border-color .16s,box-shadow .16s;
 }}
-.searchbar:focus-within{{border-color:{accent};box-shadow:0 0 0 4px rgba(37,99,235,.14), {input_shadow}}}
-.searchbar svg{{color:{muted};flex-shrink:0}}
+.searchbar:focus-within{{border-color:{accent};box-shadow:0 0 0 4px rgba(11,87,208,.14), {input_shadow}}}
+.searchbar svg{{color:{muted};flex-shrink:0;display:block}}
 .searchbar input{{
-  flex:1;background:transparent;border:none;outline:none;color:{text};font-size:15.5px;font-family:inherit
+  flex:1;min-inline-size:0;background:transparent;border:none;outline:none;color:{text};font-size:1rem;font-family:inherit
 }}
 .searchbar input::placeholder{{color:{muted}}}
-.grid{{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;max-width:600px;margin-bottom:32px}}
+.grid{{
+  inline-size:100%;max-inline-size:620px;display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:12px;margin-block-end:36px;
+}}
 .sc{{
-  width:106px;padding:12px 6px;border-radius:14px;text-decoration:none;color:{text};
-  display:flex;flex-direction:column;align-items:center;gap:9px;
-  transition:background .14s, transform .14s;
+  padding:14px 8px;border-radius:16px;text-decoration:none;color:{text};
+  display:flex;flex-direction:column;align-items:center;gap:10px;
+  transition:background .15s,transform .15s;
 }}
 .sc:hover{{background:{tile_hover};transform:translateY(-2px)}}
+.sc:focus-visible{{outline:2px solid {accent};outline-offset:2px}}
 .circle{{
-  width:50px;height:50px;border-radius:15px;border:1px solid {card_border};
+  inline-size:54px;block-size:54px;border-radius:16px;border:1px solid {card_border};
   display:grid;place-items:center;font-weight:700;font-size:18px;
-  box-shadow:0 2px 8px rgba(15,23,42,.06);
+  box-shadow:0 2px 8px rgba(15,23,42,.05);
 }}
-.lbl{{font-size:12.5px;font-weight:500;text-align:center;max-width:94px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+.lbl{{font-size:13px;font-weight:500;text-align:center;max-inline-size:96px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 .pill{{
-  padding:8px 16px;border-radius:999px;background:{pill_bg};border:1px solid {card_border};
-  font-size:12.5px;font-weight:500;color:{muted};display:flex;gap:10px;align-items:center;
-  backdrop-filter:blur(10px);
+  padding:9px 18px;border-radius:999px;background:{pill_bg};color:{ok_fg};
+  font-size:13px;font-weight:500;display:inline-flex;flex-wrap:wrap;justify-content:center;gap:8px;align-items:center;
 }}
-.dot{{width:8px;height:8px;border-radius:50%;background:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.22)}}
-</style></head><body><div class="wrap">
+.dot{{inline-size:8px;block-size:8px;border-radius:50%;background:{ok_fg};flex-shrink:0}}
+@media (max-width:600px){{
+  body{{padding:24px 16px}}
+  .searchbar{{block-size:50px;padding-inline:16px;margin-block-end:28px}}
+  .grid{{grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:8px}}
+}}
+</style></head><body><main class="wrap">
 <div class="brand">
   <div class="logo">
-    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round">
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round">
       <circle cx="11.5" cy="11.5" r="6.5"/>
-      <path d="M16 16l4 4" stroke="#bae6fd"/>
+      <path d="M16 16l4 4" stroke="#d3e3fd"/>
     </svg>
   </div>
   <div class="wordmark">Qwik<span>r</span></div>
 </div>
-<form class="searchbar" action="{}" method="get">
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-  <input type="text" name="{}" placeholder="Search {} or enter a URL" autocomplete="off">
+<form class="searchbar" action="{}" method="get" role="search">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+  <input type="text" name="{}" placeholder="Search {} or enter a URL" autocomplete="off" aria-label="Search or enter address">
 </form>
-<div class="grid">{tiles_html}</div>
-<div class="pill">
+<section class="grid" aria-label="Shortcuts">{tiles_html}</section>
+<div class="pill" style="background:{ok_bg};color:{ok_fg}">
   <span class="dot"></span>
   <span>Shields Active &bull; {} blocked &bull; {} rules &bull; 0 telemetry</span>
 </div>
-</div></body></html>"##,
+</main></body></html>"##,
             html_escape(base_action),
             param_name,
             self.settings.search_engine.label(),
@@ -893,8 +906,8 @@ body{{
                 )
             } else {
                 (
-                    "light", "#f6f8fb", "#ffffff", "#e2e6ee", "#0f172a", "#64748b", "#f8fafc",
-                    "#f1f5f9", "#2563eb", "#059669", "#ecfdf5",
+                    "light", "#f5f7fa", "#ffffff", "#e3e7ee", "#1d1d1f", "#6e6e73", "#f1f3f6",
+                    "#f1f3f6", "#0b57d0", "#137333", "#e6f4ea",
                 )
             };
         let row = |label: &str, enabled: bool| {
@@ -908,48 +921,75 @@ body{{
             )
         };
         format!(
-            r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Qwikr Shields</title>
+            r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Qwikr Shields</title>
 <style>
 :root{{color-scheme:{scheme}}}
 *{{box-sizing:border-box}}
-body{{margin:0;padding:42px 24px;background:{bg};color:{text};font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}}
-.wrap{{max-width:720px;margin:0 auto}}
-.hero{{display:flex;align-items:center;gap:14px;margin-bottom:22px}}
-.emblem{{width:44px;height:44px;border-radius:12px;background:{ok_bg};color:{ok_fg};display:grid;place-items:center;border:1px solid {border}}}
-h1{{font-size:24px;font-weight:700;margin:0;letter-spacing:-0.02em}}
-.sub{{font-size:13px;color:{muted};margin-top:2px}}
-.stats{{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px}}
-.stat{{background:{card};border:1px solid {border};border-radius:14px;padding:16px}}
-.stat-v{{font-size:24px;font-weight:700;letter-spacing:-0.02em}}
-.stat-l{{font-size:12px;color:{muted};margin-top:4px}}
-.card{{background:{card};border:1px solid {border};border-radius:14px;overflow:hidden;margin-bottom:18px}}
-.item{{display:flex;align-items:center;justify-content:space-between;padding:13px 18px;border-bottom:1px solid {border};font-size:13.5px}}
-.item:last-child{{border-bottom:none}}
-.badge{{font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px}}
-.btn{{display:inline-flex;align-items:center;gap:8px;padding:10px 18px;border-radius:10px;background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;text-decoration:none;font-size:13.5px;font-weight:600;box-shadow:0 4px 14px rgba(37,99,235,.28)}}
-code{{background:{code_bg};padding:2px 7px;border-radius:5px;font-size:12px}}
-</style></head><body><div class="wrap">
-<div class="hero">
+html{{scrollbar-gutter:stable}}
+body{{margin:0;padding:32px 24px 48px;background:{bg};color:{text};font-family:"Segoe UI Variable Text",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}}
+.shell{{max-inline-size:1040px;margin-inline:auto}}
+.hero{{display:flex;align-items:center;gap:16px;margin-block-end:28px}}
+.emblem{{inline-size:48px;block-size:48px;border-radius:14px;background:{ok_bg};color:{ok_fg};display:grid;place-items:center;flex-shrink:0}}
+.emblem svg{{display:block}}
+h1{{font-family:"Segoe UI Variable Display",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:clamp(1.375rem,1.2rem + 0.6vw,1.625rem);font-weight:700;margin:0;letter-spacing:-0.025em}}
+.sub{{font-size:13.5px;color:{muted};margin-block-start:3px}}
+.panes{{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:24px;align-items:start}}
+.stats{{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-block-end:20px}}
+.stat{{background:{card};border:1px solid {border};border-radius:16px;padding:18px 16px}}
+.stat-v{{font-size:clamp(1.375rem,1.15rem + 0.7vw,1.75rem);font-weight:700;letter-spacing:-0.02em;font-variant-numeric:tabular-nums}}
+.stat-l{{font-size:12.5px;color:{muted};margin-block-start:4px}}
+.sec-h{{font-size:12px;font-weight:600;color:{muted};text-transform:uppercase;letter-spacing:.06em;margin:0 0 10px 4px}}
+.card{{background:{card};border:1px solid {border};border-radius:16px;overflow:clip}}
+.item{{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 20px;border-block-end:1px solid {border};font-size:14px;font-weight:500}}
+.item:last-child{{border-block-end:none}}
+.badge{{font-size:12px;font-weight:600;padding:4px 11px;border-radius:999px;flex-shrink:0}}
+.support{{background:{card};border:1px solid {border};border-radius:16px;padding:22px 20px;display:flex;flex-direction:column;gap:14px}}
+.support h2{{font-size:16px;font-weight:600;margin:0;letter-spacing:-0.01em}}
+.support p{{margin:0;font-size:13px;line-height:1.5;color:{muted};overflow-wrap:anywhere}}
+.btn{{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:11px 18px;border-radius:999px;background:{accent};color:#fff;text-decoration:none;font-size:13.5px;font-weight:600;transition:opacity .15s}}
+.btn:hover{{opacity:.92}}
+.btn:focus-visible{{outline:2px solid {accent};outline-offset:2px}}
+code{{background:{code_bg};padding:3px 7px;border-radius:6px;font-size:12px;overflow-wrap:anywhere}}
+code.path{{display:block;margin-block-start:6px;padding:8px 10px;font-size:11.5px;line-height:1.45}}
+@media (max-width:839px){{
+  body{{padding:24px 20px 40px}}
+  .panes{{grid-template-columns:1fr}}
+}}
+@media (max-width:599px){{
+  body{{padding:20px 16px 36px}}
+  .stats{{grid-template-columns:repeat(2,minmax(0,1fr))}}
+}}
+</style></head><body><main class="shell">
+<header class="hero">
   <div class="emblem">
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.5-3 8-7 9-4-1-7-4.5-7-9V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.5-3 8-7 9-4-1-7-4.5-7-9V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
   </div>
   <div><h1>Qwikr Shields</h1><div class="sub">Zero-telemetry native adblocking powered by adblock-rust</div></div>
+</header>
+<div class="panes">
+  <div>
+    <div class="stats">
+      <div class="stat"><div class="stat-v" style="color:{ok_fg}">{}</div><div class="stat-l">Blocked</div></div>
+      <div class="stat"><div class="stat-v">{}</div><div class="stat-l">Allowed</div></div>
+      <div class="stat"><div class="stat-v" style="color:{accent}">{}</div><div class="stat-l">Filter Lines</div></div>
+      <div class="stat"><div class="stat-v">{}</div><div class="stat-l">Custom Lists</div></div>
+    </div>
+    <div class="sec-h">Active Protections</div>
+    <div class="card">
+      {}
+      {}
+      {}
+      {}
+    </div>
+  </div>
+  <aside class="support" aria-label="Filter lists">
+    <h2>Community Filter Lists</h2>
+    <p>Update local EasyList and EasyPrivacy rules on demand. Qwikr never phones home in the background.</p>
+    <a class="btn" href="qwikr://update-filters">Update EasyList &amp; EasyPrivacy</a>
+    <p>Drop custom EasyList <code>.txt</code> files into:<code class="path">{}</code></p>
+  </aside>
 </div>
-<div class="stats">
-  <div class="stat"><div class="stat-v" style="color:{ok_fg}">{}</div><div class="stat-l">Blocked</div></div>
-  <div class="stat"><div class="stat-v">{}</div><div class="stat-l">Allowed</div></div>
-  <div class="stat"><div class="stat-v" style="color:{accent}">{}</div><div class="stat-l">Filter Lines</div></div>
-  <div class="stat"><div class="stat-v">{}</div><div class="stat-l">Custom Lists</div></div>
-</div>
-<div class="card">
-  {}
-  {}
-  {}
-  {}
-</div>
-<a class="btn" href="qwikr://update-filters">Download / Update EasyList &amp; EasyPrivacy</a>
-<p style="color:{muted};font-size:12.5px;margin-top:14px">Drop custom EasyList/EasyPrivacy <code>.txt</code> files into <code>{}</code> to load automatically.</p>
-</div></body></html>"##,
+</main></body></html>"##,
             self.adblock.blocked_count(),
             self.adblock.allowed_count(),
             self.adblock.rule_line_count(),
@@ -981,6 +1021,7 @@ code{{background:{code_bg};padding:2px 7px;border-radius:5px;font-size:12px}}
             nav_hover,
             track_bg,
             thumb_bg,
+            thumb_fg,
             accent,
             ok_fg,
             ok_bg,
@@ -996,7 +1037,8 @@ code{{background:{code_bg};padding:2px 7px;border-radius:5px;font-size:12px}}
                 "#94a3b8",
                 "#1b1f29",
                 "#0e1015",
-                "#2563eb",
+                "#1e3a5f",
+                "#dbeafe",
                 "#60a5fa",
                 "#34d399",
                 "rgba(16,185,129,.14)",
@@ -1004,14 +1046,15 @@ code{{background:{code_bg};padding:2px 7px;border-radius:5px;font-size:12px}}
             )
         } else {
             (
-                "light", "#f6f8fb", "#eef1f6", "#ffffff", "#e2e6ee", "#0f172a", "#64748b",
-                "#e4e8f0", "#eef1f6", "#2563eb", "#2563eb", "#059669", "#ecfdf5", "#f1f5f9",
+                "light", "#f5f7fa", "#eef2f8", "#ffffff", "#e3e7ee", "#1d1d1f", "#6e6e73",
+                "#e2e8f2", "#f1f3f6", "#d3e3fd", "#041e49", "#0b57d0", "#137333", "#e6f4ea",
+                "#f1f3f6",
             )
         };
 
         let seg_btn = |href: &str, label: &str, active: bool| {
             let style = if active {
-                format!("background:{thumb_bg};color:#fff;font-weight:600;box-shadow:0 2px 6px rgba(37,99,235,.25)")
+                format!("background:{thumb_bg};color:{thumb_fg};font-weight:600")
             } else {
                 format!("background:transparent;color:{muted};font-weight:500")
             };
@@ -1020,12 +1063,12 @@ code{{background:{code_bg};padding:2px 7px;border-radius:5px;font-size:12px}}
 
         let toggle_row = |key: &str, title: &str, desc: &str, enabled: bool| {
             let (sw_bg, knob_x) = if enabled {
-                (accent, "18px")
+                (accent, "20px")
             } else {
-                (border, "2px")
+                (border, "3px")
             };
             format!(
-                "<div class='item'><div><div class='it-title'>{title}</div><div class='it-desc'>{desc}</div></div><a class='sw' style='background:{sw_bg}' href='qwikr://toggle-privacy?key={key}' aria-label='{title}'><span class='knob' style='transform:translateX({knob_x})'></span></a></div>"
+                "<div class='item'><div class='it-copy'><div class='it-title'>{title}</div><div class='it-desc'>{desc}</div></div><a class='sw' style='background:{sw_bg}' href='qwikr://toggle-privacy?key={key}' role='switch' aria-checked='{enabled}' aria-label='{title}'><span class='knob' style='transform:translateX({knob_x})'></span></a></div>"
             )
         };
 
@@ -1042,7 +1085,7 @@ code{{background:{code_bg};padding:2px 7px;border-radius:5px;font-size:12px}}
                     format!("<a class='ghost-btn' href='qwikr://set-profile?id={}'>Set Default</a>", c.id)
                 };
                 format!(
-                    "<div class='item'><div class='prof'><span class='dot' style='background:#{:06x}'></span><div><div class='it-title'>{}</div><div class='it-desc'>Isolated cookies, storage &amp; cache</div></div></div>{badge}</div>",
+                    "<div class='item'><div class='prof'><span class='dot' style='background:#{:06x}'></span><div class='it-copy'><div class='it-title'>{}</div><div class='it-desc'>Isolated cookies, storage &amp; cache</div></div></div>{badge}</div>",
                     c.accent_rgb,
                     html_escape(&c.name),
                 )
@@ -1055,46 +1098,62 @@ code{{background:{code_bg};padding:2px 7px;border-radius:5px;font-size:12px}}
         let version = env!("CARGO_PKG_VERSION");
 
         format!(
-            r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Settings</title>
+            r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Settings</title>
 <style>
 :root{{color-scheme:{scheme}}}
 *{{box-sizing:border-box}}
-body{{margin:0;background:{bg};color:{text};font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}}
-.layout{{display:flex;min-height:100vh}}
-.nav{{width:248px;flex-shrink:0;background:{nav_bg};border-right:1px solid {border};padding:26px 14px;position:sticky;top:0;height:100vh;overflow-y:auto}}
-.nav h1{{font-size:19px;font-weight:700;letter-spacing:-0.02em;margin:0 12px 20px}}
-.nav a{{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:10px;color:{text};text-decoration:none;font-size:13.5px;font-weight:500;margin-bottom:3px;transition:background .12s}}
+html{{scrollbar-gutter:stable}}
+body{{margin:0;background:{bg};color:{text};font-family:"Segoe UI Variable Text",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}}
+.layout{{display:grid;grid-template-columns:264px minmax(0,1fr);min-block-size:100dvh}}
+.nav{{background:{nav_bg};border-inline-end:1px solid {border};padding:28px 14px;position:sticky;inset-block-start:0;block-size:100dvh;overflow-y:auto;overscroll-behavior:contain}}
+.nav h1{{font-family:"Segoe UI Variable Display",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:21px;font-weight:700;letter-spacing:-0.025em;margin:0 14px 20px}}
+.nav-links{{display:flex;flex-direction:column;gap:4px}}
+.nav a{{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:999px;color:{text};text-decoration:none;font-size:13.5px;font-weight:500;white-space:nowrap;transition:background .14s}}
 .nav a:hover{{background:{nav_hover}}}
-.nav svg{{color:{muted};flex-shrink:0}}
-.main{{flex:1;max-width:800px;padding:32px 38px 64px}}
-.sec{{margin-bottom:28px}}
-.sec h2{{font-size:12px;font-weight:700;margin:0 0 10px 4px;color:{muted};text-transform:uppercase;letter-spacing:.06em}}
-.card{{background:{card};border:1px solid {border};border-radius:14px;overflow:hidden;box-shadow:0 1px 3px rgba(15,23,42,.04)}}
-.item{{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:15px 20px;border-bottom:1px solid {border}}}
-.item:last-child{{border-bottom:none}}
-.it-title{{font-size:14px;font-weight:600}}
-.it-desc{{font-size:12.5px;color:{muted};margin-top:2px}}
-.seg-track{{display:inline-flex;gap:3px;padding:3px;border-radius:10px;background:{track_bg};border:1px solid {border};flex-wrap:wrap}}
-.seg{{padding:6px 12px;border-radius:7px;text-decoration:none;font-size:12.5px;transition:all .12s}}
-.ghost-btn{{display:inline-block;padding:6px 13px;border-radius:8px;border:1px solid {border};text-decoration:none;font-size:12.5px;font-weight:500;color:{text};background:{track_bg}}}
+.nav a:focus-visible{{outline:2px solid {accent};outline-offset:2px}}
+.nav svg{{color:{muted};flex-shrink:0;display:block}}
+.main{{inline-size:100%;max-inline-size:820px;padding:32px 36px 64px;min-inline-size:0}}
+.sec{{margin-block-end:30px;scroll-margin-block-start:24px}}
+.sec h2{{font-size:12px;font-weight:600;margin:0 0 10px 6px;color:{muted};text-transform:uppercase;letter-spacing:.06em}}
+.card{{background:{card};border:1px solid {border};border-radius:16px;overflow:clip}}
+.item{{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 20px;border-block-end:1px solid {border};flex-wrap:wrap}}
+.item:last-child{{border-block-end:none}}
+.it-copy{{min-inline-size:0;flex:1 1 220px}}
+.it-title{{font-size:14.5px;font-weight:600;line-height:1.35}}
+.it-desc{{font-size:13px;color:{muted};margin-block-start:3px;line-height:1.4;overflow-wrap:anywhere}}
+.seg-track{{display:inline-flex;gap:3px;padding:4px;border-radius:999px;background:{track_bg};border:1px solid {border};flex-wrap:wrap}}
+.seg{{padding:6px 14px;border-radius:999px;text-decoration:none;font-size:12.5px;transition:background .14s}}
+.seg:focus-visible,.ghost-btn:focus-visible,.sw:focus-visible{{outline:2px solid {accent};outline-offset:2px}}
+.ghost-btn{{display:inline-flex;align-items:center;padding:7px 14px;border-radius:999px;border:1px solid {border};text-decoration:none;font-size:12.5px;font-weight:500;color:{text};background:{track_bg};white-space:nowrap}}
 .ghost-btn:hover{{border-color:{accent};color:{accent}}}
-.sw{{display:inline-flex;align-items:center;width:40px;height:22px;border-radius:999px;flex-shrink:0;transition:background .15s;text-decoration:none}}
-.knob{{width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .15s}}
-.prof{{display:flex;align-items:center;gap:12px}}
-.dot{{width:12px;height:12px;border-radius:50%;flex-shrink:0;box-shadow:0 0 0 3px rgba(37,99,235,.14)}}
-.badge{{font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px}}
+.sw{{display:inline-flex;align-items:center;inline-size:44px;block-size:26px;border-radius:999px;flex-shrink:0;transition:background .15s;text-decoration:none}}
+.knob{{inline-size:20px;block-size:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.22);transition:transform .15s}}
+.prof{{display:flex;align-items:center;gap:12px;min-inline-size:0;flex:1 1 200px}}
+.dot{{inline-size:12px;block-size:12px;border-radius:50%;flex-shrink:0}}
+.badge{{font-size:12px;font-weight:600;padding:4px 12px;border-radius:999px;flex-shrink:0}}
 .row{{display:flex;gap:8px;flex-wrap:wrap}}
-code{{background:{code_bg};padding:2px 7px;border-radius:5px;font-size:12px}}
+code{{background:{code_bg};padding:2px 7px;border-radius:6px;font-size:12px;overflow-wrap:anywhere}}
+@media (max-width:839px){{
+  .layout{{grid-template-columns:1fr}}
+  .nav{{block-size:auto;border-inline-end:none;border-block-end:1px solid {border};padding:14px 16px;z-index:10;position:static}}
+  .nav h1{{margin:0 0 10px 4px;font-size:18px}}
+  .nav-links{{flex-direction:row;flex-wrap:wrap;flex-wrap:balance;gap:6px}}
+  .nav a{{padding:7px 12px;font-size:12.5px;background:{card};border:1px solid {border}}}
+  .main{{padding:24px 16px 48px}}
+  .sec{{scroll-margin-block-start:20px}}
+}}
 </style></head><body><div class="layout">
-<nav class="nav">
+<nav class="nav" aria-label="Settings sections">
   <h1>Settings</h1>
-  <a href="#profiles"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6 8-6s8 2 8 6"/></svg>You &amp; profiles</a>
-  <a href="#appearance"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="13.5" cy="6.5" r="2.5"/><path d="M12 3a9 9 0 1 0 9 9c0-1.5-1.2-2.5-2.5-2.5H16"/></svg>Appearance</a>
-  <a href="#search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Search engine</a>
-  <a href="#privacy"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 3v6c0 4.5-3 8-7 9-4-1-7-4.5-7-9V6l7-3z"/></svg>Privacy &amp; security</a>
-  <a href="#performance"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>Performance</a>
-  <a href="#startup"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 4 20 12 6 20 6 4"/></svg>On startup</a>
-  <a href="#system"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System &amp; about</a>
+  <div class="nav-links">
+    <a href="#profiles"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6 8-6s8 2 8 6"/></svg>You &amp; profiles</a>
+    <a href="#appearance"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="13.5" cy="6.5" r="2.5"/><path d="M12 3a9 9 0 1 0 9 9c0-1.5-1.2-2.5-2.5-2.5H16"/></svg>Appearance</a>
+    <a href="#search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Search engine</a>
+    <a href="#privacy"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 3v6c0 4.5-3 8-7 9-4-1-7-4.5-7-9V6l7-3z"/></svg>Privacy &amp; security</a>
+    <a href="#performance"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>Performance</a>
+    <a href="#startup"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 4 20 12 6 20 6 4"/></svg>On startup</a>
+    <a href="#system"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System &amp; about</a>
+  </div>
 </nav>
 <main class="main">
   <section id="profiles" class="sec"><h2>You &amp; Profiles</h2><div class="card">{profiles_html}</div></section>
