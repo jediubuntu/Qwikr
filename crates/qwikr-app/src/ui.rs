@@ -8,13 +8,15 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use qwikr_core::{NavigationDecision, QwikrRuntime, TabLifecycle, ThemeMode};
-use qwikr_windows::{apply_window_chrome, enable_per_monitor_dpi};
+use qwikr_windows::{apply_window_chrome, enable_per_monitor_dpi, logical_cpu_count};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F, D2D_SIZE_U};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D_RECT_F, D2D_SIZE_U,
+};
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
     D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
@@ -54,14 +56,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, TrackPopupMenu, TranslateMessage,
     CW_USEDEFAULT, ES_AUTOHSCROLL, GWLP_USERDATA, GWLP_WNDPROC, HICON, HTBOTTOM, HTBOTTOMLEFT,
     HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, ICON_BIG,
-    ICON_SMALL, IDC_ARROW, IMAGE_ICON, LR_DEFAULTCOLOR, LR_DEFAULTSIZE, MF_STRING, MSG,
-    NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CXSMICON, SM_CYSMICON,
-    SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
-    SW_SHOW, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE,
-    WM_CREATE, WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS,
-    WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT,
-    WM_RBUTTONUP, WM_SETFOCUS, WM_SETFONT, WM_SETICON, WM_SIZE, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW,
-    WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    ICON_SMALL, IDC_ARROW, IMAGE_ICON, LR_DEFAULTCOLOR, LR_DEFAULTSIZE, MF_CHECKED, MF_SEPARATOR,
+    MF_STRING, MF_UNCHECKED, MSG, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CXSIZEFRAME,
+    SM_CXSMICON, SM_CYSMICON, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_MAXIMIZE,
+    SW_MINIMIZE, SW_RESTORE, SW_SHOW, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_APP, WM_CLOSE, WM_CREATE, WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND,
+    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_NCCALCSIZE,
+    WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETFOCUS, WM_SETFONT, WM_SETICON, WM_SIZE,
+    WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 use windows_numerics::Vector2;
 
@@ -73,9 +76,13 @@ const WM_OPEN_URL_TAB: u32 = WM_APP + 3;
 const WM_FILTERS_READY: u32 = WM_APP + 4;
 const WM_SHORTCUT: u32 = WM_APP + 5;
 const TIMER_HIBERNATE: usize = 1;
+const TIMER_PERF: usize = 2;
+const TIMER_PERF_INIT: usize = 3;
+const PERF_REFRESH_MS: u32 = 60_000;
 
 const BASE_TABSTRIP_H: i32 = 40;
 const BASE_TOOLBAR_H: i32 = 44;
+const BASE_STATUSBAR_H: i32 = 24;
 const BASE_SIDEBAR_W: i32 = 236;
 const BASE_TAB_ROW_H: i32 = 36;
 const BASE_SIDEBAR_TOP_H: i32 = 44;
@@ -86,13 +93,27 @@ const CMD_CTX_HIBERNATE: usize = 1002;
 const CMD_CTX_NEW_PRIVATE: usize = 1003;
 const CMD_CTX_CLOSE: usize = 1004;
 
+const CMD_PROF_BASE: usize = 2000;
+const CMD_PROF_NEW_IN_ACTIVE: usize = 2050;
+const CMD_PROF_NEW_PRIVATE: usize = 2051;
+const CMD_PROF_MANAGE: usize = 2052;
+
+const CMD_MENU_NEW_TAB: usize = 3001;
+const CMD_MENU_NEW_PRIVATE: usize = 3002;
+const CMD_MENU_CLOSE_TAB: usize = 3003;
+const CMD_MENU_BOOKMARK: usize = 3004;
+const CMD_MENU_RELOAD: usize = 3005;
+const CMD_MENU_SHIELDS: usize = 3006;
+const CMD_MENU_SIDEBAR: usize = 3007;
+const CMD_MENU_SETTINGS: usize = 3008;
+
 // GDI COLORREF = 0x00BBGGRR
-const GDI_LIGHT_OMNIBOX: u32 = 0x00F8_F3EF; // #EFF3F8
+const GDI_LIGHT_OMNIBOX: u32 = 0x00F8_F5F3; // #F3F5F8
 const GDI_LIGHT_OMNIBOX_FOCUS: u32 = 0x00FF_FFFF; // #FFFFFF
-const GDI_LIGHT_TEXT: u32 = 0x001F_1F1F; // #1F1F1F
-const GDI_DARK_OMNIBOX: u32 = 0x0024_2120; // #202124
-const GDI_DARK_OMNIBOX_FOCUS: u32 = 0x0039_3632; // #323639
-const GDI_DARK_TEXT: u32 = 0x00ED_EAE8; // #E8EAED
+const GDI_LIGHT_TEXT: u32 = 0x002A_170F; // #0F172A
+const GDI_DARK_OMNIBOX: u32 = 0x0018_1311; // #111318
+const GDI_DARK_OMNIBOX_FOCUS: u32 = 0x0021_1A17; // #171A21
+const GDI_DARK_TEXT: u32 = 0x00F9_F5F1; // #F1F5F9
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HitAction {
@@ -148,52 +169,52 @@ impl Palette {
     fn for_theme(theme: ThemeMode) -> Self {
         match theme {
             ThemeMode::Light => Self {
-                strip_bg: 0xDFE3EC,
+                strip_bg: 0xEEF1F6,
                 toolbar_bg: 0xFFFFFF,
-                tab_hover: 0xD2D8E4,
-                tab_divider: 0xC4CAD6,
-                omnibox_bg: 0xEFF3F8,
+                tab_hover: 0xE2E7F0,
+                tab_divider: 0xD3DAE5,
+                omnibox_bg: 0xF3F5F8,
                 omnibox_focus_bg: 0xFFFFFF,
-                omnibox_ring: 0x0B57D0,
-                border: 0xE0E3E7,
-                text: 0x1F1F1F,
-                muted: 0x444746,
-                hover_pill: 0xEFF1F5,
-                accent: 0x0B57D0,
-                green: 0x137333,
-                green_bg: 0xE6F4EA,
-                red: 0xC5221F,
-                red_bg: 0xFCE8E6,
-                gold: 0xE37400,
-                purple: 0x7627BB,
-                purple_bg: 0xF3E8FD,
+                omnibox_ring: 0x2563EB,
+                border: 0xE2E6EE,
+                text: 0x0F172A,
+                muted: 0x64748B,
+                hover_pill: 0xEEF2F7,
+                accent: 0x2563EB,
+                green: 0x059669,
+                green_bg: 0xECFDF5,
+                red: 0xDC2626,
+                red_bg: 0xFEF2F2,
+                gold: 0xF59E0B,
+                purple: 0x7C3AED,
+                purple_bg: 0xF5F3FF,
                 close_win_hover: 0xC42B1C,
-                sidebar_bg: 0xF3F5F9,
+                sidebar_bg: 0xF6F8FB,
                 sidebar_card: 0xFFFFFF,
             },
             ThemeMode::Dark => Self {
-                strip_bg: 0x1F2024,
-                toolbar_bg: 0x323639,
-                tab_hover: 0x2B2D31,
-                tab_divider: 0x3C4043,
-                omnibox_bg: 0x202124,
-                omnibox_focus_bg: 0x323639,
-                omnibox_ring: 0x8AB4F8,
-                border: 0x3C4043,
-                text: 0xE8EAED,
-                muted: 0x9AA0A6,
-                hover_pill: 0x3C4043,
-                accent: 0x8AB4F8,
-                green: 0x81C995,
-                green_bg: 0x1E3325,
-                red: 0xF28B82,
-                red_bg: 0x3C2220,
-                gold: 0xFDD663,
-                purple: 0xC58AF9,
-                purple_bg: 0x2E223D,
+                strip_bg: 0x0E1015,
+                toolbar_bg: 0x171A21,
+                tab_hover: 0x1B1F29,
+                tab_divider: 0x272B36,
+                omnibox_bg: 0x111318,
+                omnibox_focus_bg: 0x171A21,
+                omnibox_ring: 0x60A5FA,
+                border: 0x272B36,
+                text: 0xF1F5F9,
+                muted: 0x94A3B8,
+                hover_pill: 0x232836,
+                accent: 0x60A5FA,
+                green: 0x34D399,
+                green_bg: 0x102922,
+                red: 0xF87171,
+                red_bg: 0x2E181B,
+                gold: 0xFBBF24,
+                purple: 0xA78BFA,
+                purple_bg: 0x211A36,
                 close_win_hover: 0xC42B1C,
-                sidebar_bg: 0x202124,
-                sidebar_card: 0x323639,
+                sidebar_bg: 0x111318,
+                sidebar_card: 0x171A21,
             },
         }
     }
@@ -320,6 +341,60 @@ fn create_dwrite_format(
     }
 }
 
+struct PerfMonitor {
+    last_cpu_100ns: u64,
+    last_sample_at: Instant,
+    logical_cpus: f64,
+    cpu_percent: Option<f32>,
+    ram_mib: u64,
+    process_count: u32,
+}
+
+impl PerfMonitor {
+    fn new(host: &Rc<RefCell<WebViewHost>>) -> Self {
+        let (cpu_100ns, ram_bytes, process_count) = host.borrow().sample_perf();
+        Self {
+            last_cpu_100ns: cpu_100ns,
+            last_sample_at: Instant::now(),
+            logical_cpus: logical_cpu_count() as f64,
+            cpu_percent: None,
+            ram_mib: ram_bytes / (1024 * 1024),
+            process_count,
+        }
+    }
+
+    fn refresh(&mut self, host: &Rc<RefCell<WebViewHost>>) {
+        let (cpu_100ns, ram_bytes, process_count) = host.borrow().sample_perf();
+        let now = Instant::now();
+        let wall_100ns = now.duration_since(self.last_sample_at).as_nanos() as f64 / 100.0;
+        let cpu_delta = cpu_100ns.saturating_sub(self.last_cpu_100ns) as f64;
+        if wall_100ns > 0.0 {
+            let pct = (cpu_delta / (wall_100ns * self.logical_cpus) * 100.0).clamp(0.0, 100.0);
+            self.cpu_percent = Some(pct as f32);
+        }
+        self.last_cpu_100ns = cpu_100ns;
+        self.last_sample_at = now;
+        self.ram_mib = ram_bytes / (1024 * 1024);
+        self.process_count = process_count;
+    }
+
+    fn format_label(&self) -> String {
+        let cpu = match self.cpu_percent {
+            Some(p) => format!("{p:.1}%"),
+            None => String::from("--"),
+        };
+        let unit = if self.process_count == 1 {
+            "proc"
+        } else {
+            "procs"
+        };
+        format!(
+            "CPU: {cpu}  ·  RAM: {} MB  ·  {} {unit}  (60s)",
+            self.ram_mib, self.process_count
+        )
+    }
+}
+
 struct BrowserWindowState {
     hwnd: HWND,
     omnibox: HWND,
@@ -340,6 +415,7 @@ struct BrowserWindowState {
     brush_dark_focus: HBRUSH,
     last_theme: ThemeMode,
     last_omnibox_url: String,
+    perf: PerfMonitor,
 }
 
 impl Drop for BrowserWindowState {
@@ -565,7 +641,14 @@ pub fn run_browser_gui() -> i32 {
     let omnibox_orig_proc: WNDPROC =
         unsafe { std::mem::transmute::<isize, WNDPROC>(orig_proc_ptr) };
 
-    let sidebar_visible = runtime.borrow().settings.show_vertical_sidebar;
+    let (sidebar_visible, default_container_id) = {
+        let rt = runtime.borrow();
+        (
+            rt.settings.show_vertical_sidebar,
+            rt.settings.default_container_id,
+        )
+    };
+    let perf = PerfMonitor::new(&webview_host);
     let state = Box::new(BrowserWindowState {
         hwnd,
         omnibox,
@@ -574,7 +657,7 @@ pub fn run_browser_gui() -> i32 {
         d2d,
         runtime,
         webview_host,
-        active_container_id: 0,
+        active_container_id: default_container_id,
         sidebar_visible,
         hit_rects: Vec::new(),
         hover_action: HitAction::None,
@@ -586,12 +669,15 @@ pub fn run_browser_gui() -> i32 {
         brush_dark_focus,
         last_theme: initial_theme,
         last_omnibox_url: String::new(),
+        perf,
     });
 
     let state_ptr = Box::into_raw(state);
     unsafe {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr as isize);
         let _ = SetTimer(Some(hwnd), TIMER_HIBERNATE, 15_000, None);
+        let _ = SetTimer(Some(hwnd), TIMER_PERF_INIT, 2_000, None);
+        let _ = SetTimer(Some(hwnd), TIMER_PERF, PERF_REFRESH_MS, None);
     }
 
     restore_or_open_initial_tabs(unsafe { &mut *state_ptr });
@@ -779,6 +865,12 @@ fn navigate_from_omnibox(state: &mut BrowserWindowState) {
     if let Some((tab_id, container_id)) = active {
         let display_url = if target_url.starts_with("qwikr://set-theme")
             || target_url.starts_with("qwikr://set-search")
+            || target_url.starts_with("qwikr://set-layout")
+            || target_url.starts_with("qwikr://set-startup")
+            || target_url.starts_with("qwikr://set-hibernate")
+            || target_url.starts_with("qwikr://set-profile")
+            || target_url.starts_with("qwikr://toggle-privacy")
+            || target_url.starts_with("qwikr://action?")
         {
             "qwikr://settings"
         } else if target_url.starts_with("qwikr://update-filters") {
@@ -803,14 +895,24 @@ fn navigate_from_omnibox(state: &mut BrowserWindowState) {
 }
 
 fn sync_omnibox_and_title(state: &mut BrowserWindowState) {
-    let (title, url, theme) = {
+    let (title, url, theme, show_sidebar) = {
         let rt = state.runtime.borrow();
         let (t_str, u_str) = match rt.tabs.active_tab() {
             Some(t) => (t.title.clone(), t.url.clone()),
             None => (String::from("Qwikr"), String::from("qwikr://newtab")),
         };
-        (t_str, u_str, rt.settings.theme)
+        (
+            t_str,
+            u_str,
+            rt.settings.theme,
+            rt.settings.show_vertical_sidebar,
+        )
     };
+
+    if show_sidebar != state.sidebar_visible {
+        state.sidebar_visible = show_sidebar;
+        layout_children(state);
+    }
 
     if theme != state.last_theme {
         state.last_theme = theme;
@@ -839,7 +941,7 @@ fn compute_omnibox_bounds(client_right: i32, dpi: i32) -> (RECT, RECT) {
     let strip_h = scale(BASE_TABSTRIP_H, dpi);
     let toolbar_h = scale(BASE_TOOLBAR_H, dpi);
     let nav_end = scale(112, dpi);
-    let right_strip_w = scale(286, dpi);
+    let right_strip_w = scale(248, dpi);
     let pill_left = nav_end + scale(6, dpi);
     let pill_right = (client_right - right_strip_w).max(pill_left + scale(180, dpi));
     let pill_top = strip_h + scale(6, dpi);
@@ -866,6 +968,7 @@ fn layout_children(state: &mut BrowserWindowState) {
         let _ = GetClientRect(state.hwnd, &mut client);
     }
     let top_chrome_h = scale(BASE_TABSTRIP_H + BASE_TOOLBAR_H, state.dpi);
+    let status_h = scale(BASE_STATUSBAR_H, state.dpi);
     let sidebar_w = if state.sidebar_visible {
         scale(BASE_SIDEBAR_W, state.dpi)
     } else {
@@ -889,7 +992,7 @@ fn layout_children(state: &mut BrowserWindowState) {
         left: sidebar_w,
         top: top_chrome_h,
         right: client.right,
-        bottom: client.bottom.max(top_chrome_h),
+        bottom: (client.bottom - status_h).max(top_chrome_h),
     };
     let active_id = state.runtime.borrow().tabs.active_tab_id();
     WebViewHost::resize_active_tab(&state.webview_host, active_id, content_rect);
@@ -1235,6 +1338,23 @@ unsafe extern "system" fn main_wnd_proc(
             dispatch_shortcut(state, hwnd, vk, ctrl, shift, alt);
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == TIMER_PERF_INIT => {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), TIMER_PERF_INIT);
+            }
+            state.perf.refresh(&state.webview_host);
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_PERF => {
+            state.perf.refresh(&state.webview_host);
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == TIMER_HIBERNATE => {
             let now = now_epoch_secs();
             let threshold = state.runtime.borrow().settings.hibernate_after_secs;
@@ -1331,6 +1451,8 @@ unsafe extern "system" fn main_wnd_proc(
             let _ = std::fs::remove_dir_all(private_dir);
             unsafe {
                 let _ = KillTimer(Some(hwnd), TIMER_HIBERNATE);
+                let _ = KillTimer(Some(hwnd), TIMER_PERF_INIT);
+                let _ = KillTimer(Some(hwnd), TIMER_PERF);
                 let _ = DestroyWindow(hwnd);
             }
             LRESULT(0)
@@ -1415,16 +1537,10 @@ fn execute_hit_action(state: &mut BrowserWindowState, action: HitAction) {
             }
         }
         HitAction::Container => {
-            let count = state.runtime.borrow().tabs.containers().len() as u32;
-            if count > 0 {
-                state.active_container_id = (state.active_container_id + 1) % count;
-                unsafe {
-                    let _ = InvalidateRect(Some(state.hwnd), None, false);
-                }
-            }
+            show_profile_menu(state);
         }
         HitAction::Settings => {
-            open_or_focus_internal_tab(state, "qwikr://settings");
+            show_chrome_menu(state);
         }
         HitAction::WinMinimize => unsafe {
             let _ = ShowWindow(state.hwnd, SW_MINIMIZE);
@@ -1841,11 +1957,12 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
                     right: x1 as f32,
                     bottom: (strip_h + s(8)) as f32,
                 },
-                radiusX: sf(9.0),
-                radiusY: sf(9.0),
+                radiusX: sf(10.0),
+                radiusY: sf(10.0),
             };
             unsafe {
                 target.FillRoundedRectangle(&active_rr, &b_toolbar);
+                target.DrawRoundedRectangle(&active_rr, &b_border, 1.0, stroke_round);
             }
         } else {
             if is_hover {
@@ -1962,17 +2079,17 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
             let x_cy = (close_rect.top + close_rect.bottom) as f32 * 0.5;
             unsafe {
                 target.DrawLine(
-                    pt(x_cx - sf(3.2), x_cy - sf(3.2)),
-                    pt(x_cx + sf(3.2), x_cy + sf(3.2)),
+                    pt(x_cx - sf(3.8), x_cy - sf(3.8)),
+                    pt(x_cx + sf(3.8), x_cy + sf(3.8)),
                     &b_muted,
-                    1.2,
+                    sf(1.45),
                     stroke_round,
                 );
                 target.DrawLine(
-                    pt(x_cx + sf(3.2), x_cy - sf(3.2)),
-                    pt(x_cx - sf(3.2), x_cy + sf(3.2)),
+                    pt(x_cx + sf(3.8), x_cy - sf(3.8)),
+                    pt(x_cx - sf(3.8), x_cy + sf(3.8)),
                     &b_muted,
-                    1.2,
+                    sf(1.45),
                     stroke_round,
                 );
             }
@@ -1995,17 +2112,17 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
     let py_mid = (plus_rect.top + plus_rect.bottom) as f32 * 0.5;
     unsafe {
         target.DrawLine(
-            pt(px - sf(5.0), py_mid),
-            pt(px + sf(5.0), py_mid),
+            pt(px - sf(5.8), py_mid),
+            pt(px + sf(5.8), py_mid),
             &b_muted,
-            1.6,
+            sf(1.6),
             stroke_round,
         );
         target.DrawLine(
-            pt(px, py_mid - sf(5.0)),
-            pt(px, py_mid + sf(5.0)),
+            pt(px, py_mid - sf(5.8)),
+            pt(px, py_mid + sf(5.8)),
             &b_muted,
-            1.6,
+            sf(1.6),
             stroke_round,
         );
     }
@@ -2135,8 +2252,20 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
     // Center Chrome Pill Omnibox
     let (pill_rect, _) = compute_omnibox_bounds(client.right, dpi);
     let omnibox_focused = unsafe { GetFocus() } == state.omnibox;
-    let pill_rr = rounded_f(pill_rect, sf(16.0));
+    let pill_rr = rounded_f(pill_rect, sf(12.0));
     unsafe {
+        if omnibox_focused {
+            let glow_rr = rounded_f(
+                RECT {
+                    left: pill_rect.left - s(2),
+                    top: pill_rect.top - s(2),
+                    right: pill_rect.right + s(2),
+                    bottom: pill_rect.bottom + s(2),
+                },
+                sf(14.0),
+            );
+            target.DrawRoundedRectangle(&glow_rr, &b_accent_bg, sf(3.2), stroke_round);
+        }
         target.FillRoundedRectangle(
             &pill_rr,
             if omnibox_focused {
@@ -2145,9 +2274,12 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
                 &b_omnibox
             },
         );
-        if omnibox_focused {
-            target.DrawRoundedRectangle(&pill_rr, &b_ring, sf(1.8), stroke_round);
-        }
+        target.DrawRoundedRectangle(
+            &pill_rr,
+            if omnibox_focused { &b_ring } else { &b_border },
+            if omnibox_focused { sf(1.4) } else { 1.0 },
+            stroke_round,
+        );
     }
 
     // Lock / Info icon inside left of pill
@@ -2180,24 +2312,28 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
         target.DrawEllipse(&shackle, lock_brush, sf(1.3), stroke_round);
     }
 
-    // Bookmark star inside right of pill
+    // Bookmark star inside right of pill (crisp vector 5-point star matching Chrome)
     let star_rect = RECT {
-        left: pill_rect.right - s(30),
+        left: pill_rect.right - s(33),
         top: pill_rect.top + s(2),
         right: pill_rect.right - s(4),
         bottom: pill_rect.bottom - s(2),
     };
     if state.hover_action == HitAction::Bookmark {
         unsafe {
-            target.FillRoundedRectangle(&rounded_f(star_rect, sf(12.0)), &b_hover_pill);
+            target.FillRoundedRectangle(&rounded_f(star_rect, sf(13.0)), &b_hover_pill);
         }
     }
-    draw_d2d_text(
+    let st_cx = (star_rect.left + star_rect.right) as f32 * 0.5;
+    let st_cy = (star_rect.top + star_rect.bottom) as f32 * 0.5;
+    draw_star_d2d(
+        &state.d2d.factory,
         &target,
-        &state.d2d.fmt_center,
-        if is_bookmarked { "★" } else { "☆" },
-        star_rect,
+        (st_cx, st_cy),
+        (sf(7.8), sf(3.4)),
+        is_bookmarked,
         if is_bookmarked { &b_gold } else { &b_muted },
+        stroke_round,
     );
     state.hit_rects.push(HitRect {
         rect: star_rect,
@@ -2215,24 +2351,43 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
         right: rx + s(86),
         bottom: py + pill_h,
     };
-    let sh_rr = rounded_f(sh_rect, sf(14.0));
+    let sh_rr = rounded_f(sh_rect, sf(10.0));
+    let sh_fg = if shields_on { &b_green } else { &b_red };
     unsafe {
         target.FillRoundedRectangle(&sh_rr, if shields_on { &b_green_bg } else { &b_red_bg });
-        if state.hover_action == HitAction::Shields {
-            target.DrawRoundedRectangle(
-                &sh_rr,
-                if shields_on { &b_green } else { &b_red },
-                1.0,
-                stroke_round,
-            );
-        }
+        target.DrawRoundedRectangle(
+            &sh_rr,
+            if state.hover_action == HitAction::Shields {
+                sh_fg
+            } else {
+                &b_border
+            },
+            1.0,
+            stroke_round,
+        );
     }
+    draw_shield_d2d(
+        &state.d2d.factory,
+        &target,
+        (
+            sh_rect.left as f32 + sf(15.0),
+            (sh_rect.top + sh_rect.bottom) as f32 * 0.5,
+        ),
+        sf(6.2),
+        sh_fg,
+        stroke_round,
+    );
     draw_d2d_text(
         &target,
-        &state.d2d.fmt_center,
+        &state.d2d.fmt_small,
         &shield_label,
-        sh_rect,
-        if shields_on { &b_green } else { &b_red },
+        RECT {
+            left: sh_rect.left + s(25),
+            top: sh_rect.top,
+            right: sh_rect.right - s(6),
+            bottom: sh_rect.bottom,
+        },
+        sh_fg,
     );
     state.hit_rects.push(HitRect {
         rect: sh_rect,
@@ -2246,12 +2401,19 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
         bottom: py + pill_h,
     };
     let b_cont = make_brush(&target, container_color_hex, 1.0).unwrap();
-    let ct_rr = rounded_f(ct_rect, sf(14.0));
+    let ct_rr = rounded_f(ct_rect, sf(10.0));
     unsafe {
         target.FillRoundedRectangle(&ct_rr, &b_omnibox);
-        if state.hover_action == HitAction::Container {
-            target.DrawRoundedRectangle(&ct_rr, &b_border, 1.0, stroke_round);
-        }
+        target.DrawRoundedRectangle(
+            &ct_rr,
+            if state.hover_action == HitAction::Container {
+                &b_accent
+            } else {
+                &b_border
+            },
+            1.0,
+            stroke_round,
+        );
         target.FillEllipse(
             &D2D1_ELLIPSE {
                 point: pt(
@@ -2281,62 +2443,11 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
         action: HitAction::Container,
     });
 
-    // Optional Vertical Sidebar Toggle button
-    let sb_btn = RECT {
+    // Chrome-style 3-dot Menu button (New Tab, Private, Close, Bookmarks, Sidebar, Shields, Settings)
+    let set_rect = RECT {
         left: ct_rect.right + s(8),
         top: py,
         right: ct_rect.right + s(38),
-        bottom: py + pill_h,
-    };
-    if state.hover_action == HitAction::ToggleSidebar || state.sidebar_visible {
-        unsafe {
-            target.FillRoundedRectangle(
-                &rounded_f(sb_btn, sf(14.0)),
-                if state.sidebar_visible {
-                    &b_accent_bg
-                } else {
-                    &b_hover_pill
-                },
-            );
-        }
-    }
-    let sbx = (sb_btn.left + sb_btn.right) as f32 * 0.5;
-    let sby = (sb_btn.top + sb_btn.bottom) as f32 * 0.5;
-    let sb_col = if state.sidebar_visible {
-        &b_accent
-    } else {
-        &b_muted
-    };
-    unsafe {
-        let bx = D2D1_ROUNDED_RECT {
-            rect: D2D_RECT_F {
-                left: sbx - sf(7.0),
-                top: sby - sf(5.5),
-                right: sbx + sf(7.0),
-                bottom: sby + sf(5.5),
-            },
-            radiusX: sf(2.0),
-            radiusY: sf(2.0),
-        };
-        target.DrawRoundedRectangle(&bx, sb_col, sf(1.4), stroke_round);
-        target.DrawLine(
-            pt(sbx - sf(2.0), sby - sf(5.5)),
-            pt(sbx - sf(2.0), sby + sf(5.5)),
-            sb_col,
-            sf(1.3),
-            stroke_round,
-        );
-    }
-    state.hit_rects.push(HitRect {
-        rect: sb_btn,
-        action: HitAction::ToggleSidebar,
-    });
-
-    // Chrome-style 3-dot Menu / Settings icon
-    let set_rect = RECT {
-        left: sb_btn.right + s(6),
-        top: py,
-        right: sb_btn.right + s(36),
         bottom: py + pill_h,
     };
     if state.hover_action == HitAction::Settings {
@@ -2351,8 +2462,8 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
             target.FillEllipse(
                 &D2D1_ELLIPSE {
                     point: pt(mx, my + sf(dy)),
-                    radiusX: sf(1.4),
-                    radiusY: sf(1.4),
+                    radiusX: sf(1.5),
+                    radiusY: sf(1.5),
                 },
                 &b_muted,
             );
@@ -2510,11 +2621,12 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
             );
         }
 
+        let status_h = scale(BASE_STATUSBAR_H, dpi);
         let status_card = RECT {
             left: s(10),
             top: footer_top + s(4),
             right: sidebar_w - s(10),
-            bottom: client.bottom - s(8),
+            bottom: client.bottom - status_h - s(8),
         };
         unsafe {
             target.FillRoundedRectangle(&rounded_f(status_card, sf(8.0)), &b_sidebar_card);
@@ -2540,6 +2652,47 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
         );
     }
 
+    // 4. Bottom status strip (live Qwikr-specific CPU & RAM metrics, refreshed every 60s)
+    let status_h = scale(BASE_STATUSBAR_H, dpi);
+    let status_top = (client.bottom - status_h).max(top_chrome_h);
+    let status_rect = RECT {
+        left: 0,
+        top: status_top,
+        right: client.right,
+        bottom: client.bottom,
+    };
+    unsafe {
+        target.FillRectangle(&rect_f(status_rect), &b_sidebar);
+        target.DrawLine(
+            pt(0.0, status_top as f32 + 0.5),
+            pt(client.right as f32, status_top as f32 + 0.5),
+            &b_border,
+            1.0,
+            stroke_round,
+        );
+        target.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: pt(sf(13.0), (status_top + client.bottom) as f32 * 0.5),
+                radiusX: sf(3.2),
+                radiusY: sf(3.2),
+            },
+            &b_green,
+        );
+    }
+    let perf_text = state.perf.format_label();
+    draw_d2d_text(
+        &target,
+        &state.d2d.fmt_small,
+        &perf_text,
+        RECT {
+            left: s(22),
+            top: status_top,
+            right: client.right - s(12),
+            bottom: client.bottom,
+        },
+        &b_muted,
+    );
+
     let end_res = unsafe { target.EndDraw(None, None) };
     if end_res.is_err() {
         state.d2d.target = None;
@@ -2547,6 +2700,257 @@ fn paint_d2d_chrome(state: &mut BrowserWindowState) {
 
     unsafe {
         let _ = EndPaint(state.hwnd, &ps);
+    }
+}
+
+fn draw_shield_d2d(
+    factory: &ID2D1Factory,
+    target: &ID2D1HwndRenderTarget,
+    center: (f32, f32),
+    r: f32,
+    brush: &ID2D1SolidColorBrush,
+    stroke_style: Option<&ID2D1StrokeStyle>,
+) {
+    let (cx, cy) = center;
+    let Ok(geo) = (unsafe { factory.CreatePathGeometry() }) else {
+        return;
+    };
+    let Ok(sink) = (unsafe { geo.Open() }) else {
+        return;
+    };
+    let pts = [
+        Vector2 { X: cx, Y: cy - r },
+        Vector2 {
+            X: cx + r * 0.85,
+            Y: cy - r * 0.55,
+        },
+        Vector2 {
+            X: cx + r * 0.78,
+            Y: cy + r * 0.25,
+        },
+        Vector2 {
+            X: cx,
+            Y: cy + r * 0.95,
+        },
+        Vector2 {
+            X: cx - r * 0.78,
+            Y: cy + r * 0.25,
+        },
+        Vector2 {
+            X: cx - r * 0.85,
+            Y: cy - r * 0.55,
+        },
+    ];
+    unsafe {
+        sink.BeginFigure(pts[0], D2D1_FIGURE_BEGIN_FILLED);
+        for p in &pts[1..] {
+            sink.AddLine(*p);
+        }
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        let _ = sink.Close();
+        target.DrawGeometry(&geo, brush, 1.4, stroke_style);
+    }
+}
+
+fn draw_star_d2d(
+    factory: &ID2D1Factory,
+    target: &ID2D1HwndRenderTarget,
+    center: (f32, f32),
+    radii: (f32, f32),
+    filled: bool,
+    brush: &ID2D1SolidColorBrush,
+    stroke_style: Option<&ID2D1StrokeStyle>,
+) {
+    let (cx, cy) = center;
+    let (outer_r, inner_r) = radii;
+    let Ok(geo) = (unsafe { factory.CreatePathGeometry() }) else {
+        return;
+    };
+    let Ok(sink) = (unsafe { geo.Open() }) else {
+        return;
+    };
+    let mut pts = [Vector2::default(); 10];
+    for (i, slot) in pts.iter_mut().enumerate() {
+        let angle = -std::f32::consts::FRAC_PI_2 + (i as f32) * (std::f32::consts::PI / 5.0);
+        let r = if i % 2 == 0 { outer_r } else { inner_r };
+        *slot = Vector2 {
+            X: cx + r * angle.cos(),
+            Y: cy + r * angle.sin(),
+        };
+    }
+    unsafe {
+        sink.BeginFigure(pts[0], D2D1_FIGURE_BEGIN_FILLED);
+        for p in &pts[1..] {
+            sink.AddLine(*p);
+        }
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        let _ = sink.Close();
+        if filled {
+            target.FillGeometry(&geo, brush, None);
+            target.DrawGeometry(&geo, brush, 1.1, stroke_style);
+        } else {
+            target.DrawGeometry(&geo, brush, 1.5, stroke_style);
+        }
+    }
+}
+
+fn show_profile_menu(state: &mut BrowserWindowState) {
+    let profiles: Vec<(u32, String)> = state
+        .runtime
+        .borrow()
+        .tabs
+        .containers()
+        .iter()
+        .filter(|c| !c.ephemeral)
+        .map(|c| (c.id, c.name.clone()))
+        .collect();
+    let active_id = state.active_container_id;
+    let active_name = profiles
+        .iter()
+        .find(|(id, _)| *id == active_id)
+        .map(|(_, n)| n.as_str())
+        .unwrap_or("Personal");
+
+    unsafe {
+        let Ok(menu) = CreatePopupMenu() else {
+            return;
+        };
+        for (id, name) in &profiles {
+            let flags = MF_STRING
+                | if *id == active_id {
+                    MF_CHECKED
+                } else {
+                    MF_UNCHECKED
+                };
+            let label = HSTRING::from(format!("Profile: {name}"));
+            let _ = AppendMenuW(menu, flags, CMD_PROF_BASE + (*id as usize), &label);
+        }
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        let new_in_label = HSTRING::from(format!("New Tab in {active_name}"));
+        let _ = AppendMenuW(menu, MF_STRING, CMD_PROF_NEW_IN_ACTIVE, &new_in_label);
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            CMD_PROF_NEW_PRIVATE,
+            w!("New Private Tab\tCtrl+Shift+P"),
+        );
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            CMD_PROF_MANAGE,
+            w!("Manage Profiles & Settings"),
+        );
+
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let cmd = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            pt.x,
+            pt.y,
+            Some(0),
+            state.hwnd,
+            None,
+        );
+        let _ = DestroyMenu(menu);
+
+        let chosen = cmd.0 as usize;
+        if (CMD_PROF_BASE..CMD_PROF_NEW_IN_ACTIVE).contains(&chosen) {
+            let id = (chosen - CMD_PROF_BASE) as u32;
+            state.active_container_id = id;
+            let _ = InvalidateRect(Some(state.hwnd), None, false);
+        } else if chosen == CMD_PROF_NEW_IN_ACTIVE {
+            open_and_show_tab(state, "qwikr://newtab", state.active_container_id);
+        } else if chosen == CMD_PROF_NEW_PRIVATE {
+            open_and_show_tab(state, "qwikr://newtab", 3);
+        } else if chosen == CMD_PROF_MANAGE {
+            open_or_focus_internal_tab(state, "qwikr://settings");
+        }
+    }
+}
+
+fn show_chrome_menu(state: &mut BrowserWindowState) {
+    let is_bookmarked = {
+        let rt = state.runtime.borrow();
+        rt.tabs
+            .active_tab()
+            .is_some_and(|t| rt.bookmarks.iter().any(|b| b.url == t.url))
+    };
+
+    unsafe {
+        let Ok(menu) = CreatePopupMenu() else {
+            return;
+        };
+        let _ = AppendMenuW(menu, MF_STRING, CMD_MENU_NEW_TAB, w!("New Tab\tCtrl+T"));
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            CMD_MENU_NEW_PRIVATE,
+            w!("New Private Tab\tCtrl+Shift+P"),
+        );
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            CMD_MENU_CLOSE_TAB,
+            w!("Close Current Tab\tCtrl+W"),
+        );
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        let bm_label = if is_bookmarked {
+            w!("Remove Bookmark\tCtrl+D")
+        } else {
+            w!("Bookmark This Page\tCtrl+D")
+        };
+        let _ = AppendMenuW(menu, MF_STRING, CMD_MENU_BOOKMARK, bm_label);
+        let _ = AppendMenuW(menu, MF_STRING, CMD_MENU_RELOAD, w!("Reload\tCtrl+R"));
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        let _ = AppendMenuW(menu, MF_STRING, CMD_MENU_SHIELDS, w!("Shields & Adblocker"));
+        let sb_flags = MF_STRING
+            | if state.sidebar_visible {
+                MF_CHECKED
+            } else {
+                MF_UNCHECKED
+            };
+        let _ = AppendMenuW(
+            menu,
+            sb_flags,
+            CMD_MENU_SIDEBAR,
+            w!("Vertical Tabs Sidebar\tCtrl+B"),
+        );
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        let _ = AppendMenuW(menu, MF_STRING, CMD_MENU_SETTINGS, w!("Settings"));
+
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let cmd = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            pt.x,
+            pt.y,
+            Some(0),
+            state.hwnd,
+            None,
+        );
+        let _ = DestroyMenu(menu);
+
+        match cmd.0 as usize {
+            CMD_MENU_NEW_TAB => {
+                open_and_show_tab(state, "qwikr://newtab", state.active_container_id)
+            }
+            CMD_MENU_NEW_PRIVATE => open_and_show_tab(state, "qwikr://newtab", 3),
+            CMD_MENU_CLOSE_TAB => {
+                let id_opt = state.runtime.borrow().tabs.active_tab_id();
+                if let Some(id) = id_opt {
+                    close_tab_by_id(state, id);
+                }
+            }
+            CMD_MENU_BOOKMARK => execute_hit_action(state, HitAction::Bookmark),
+            CMD_MENU_RELOAD => execute_hit_action(state, HitAction::Reload),
+            CMD_MENU_SHIELDS => open_or_focus_internal_tab(state, "qwikr://shields"),
+            CMD_MENU_SIDEBAR => execute_hit_action(state, HitAction::ToggleSidebar),
+            CMD_MENU_SETTINGS => open_or_focus_internal_tab(state, "qwikr://settings"),
+            _ => {}
+        }
     }
 }
 

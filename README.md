@@ -13,9 +13,10 @@
 | **Zero Ads & Trackers by Default** | Brave's **`adblock-rust`** (`adblock 0.13`) wired into `ICoreWebView2::add_WebResourceRequested` before network fetch + cosmetic CSS element hiding + per-host toggle (`Shield N` pill). One-click **EasyList + EasyPrivacy** updater (`qwikr://shields`) loads 140K+ community rules locally. |
 | **Privacy, HTTPS-Only & GPC** | Automatic `http://` to `https://` upgrades (localhost exempted), tracking query-parameter stripping (`utm_*`, `fbclid`, `gclid`, etc.), `Sec-GPC: 1` & `DNT: 1` request headers, `navigator.globalPrivacyControl` & tracker `sendBeacon` shims, and **0 telemetry**. |
 | **Multi-Account Containers** | Isolated `Personal`, `Work`, `Shopping`, and ephemeral `Private` containers—each backed by its own `CoreWebView2Environment` storage directory. Ephemeral `Private` storage lives in `%TEMP%`, is excluded from `session.json`, and is purged on close. |
-| **Chrome-Inspired Material UI** | Native Win32 + Direct2D frameless top horizontal tab strip, crisp `#FFFFFF` Light toolbar default (Dark option synced to WebView2 `prefers-color-scheme`), soft pill Omnibox, middle-click tab close, and optional vertical tabs sidebar (`Ctrl+B`). |
+| **Fluent Light & Obsidian Dark UI** | Native Win32 + Direct2D frameless top horizontal tab strip, Platinum Light default (`#EEF1F6`/`#FFFFFF`) & Obsidian Dark (`#0E1015`/`#171A21`) synced to WebView2 `prefers-color-scheme`, hairline-bordered focus-glow Omnibox, vector 5-point bookmark star & shield icons, Chrome-style Profile & 3-dot popup menus, middle-click tab close, and optional vertical tabs sidebar (`Ctrl+B`). |
+| **Live 60s Process Perf Bar** | Bottom-left native status strip (`CPU: X.X% · RAM: XXX MB · N procs (60s)`) measuring exclusively this Qwikr instance and its WebView2 Job Object process tree, refreshed every 60 seconds. |
 | **Windows 10/11 OS Hardening** | Embedded multi-resolution `.ico` (`16–256px`) + `Qwikr.Browser` AppUserModelID for Taskbar/Start Menu/Explorer, `JobGuard` (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), Windows EcoQoS (`PROCESS_POWER_THROTTLING_EXECUTION_SPEED`), Per-Monitor V2 DPI manifest, and idle tab hibernation + working-set RAM trim. |
-| **Zero-Network Built-In Pages** | `qwikr://newtab`, `qwikr://shields` (status + 1-click filter update), and `qwikr://settings` (appearance + local search engine switcher: DuckDuckGo, Brave Search, Startpage, Google) + local bookmarks & session restore. |
+| **Zero-Network Built-In Pages** | Modern aura `qwikr://newtab` with search pill & bookmarks, 4-column `qwikr://shields` telemetry dashboard (+ 1-click filter update), and full Chrome-style `qwikr://settings` with sticky left nav rail, live privacy toggles, profile defaults, tab layout, startup mode, hibernation threshold, search engine switcher, and local data controls. |
 
 ## Keyboard Shortcuts
 
@@ -93,4 +94,4 @@ To uninstall cleanly (preserves your `%LOCALAPPDATA%\Qwikr` bookmarks/settings):
 - Adblock filter lists (`easylist.txt`, `easyprivacy.txt`, or custom EasyList `.txt` files): `%LOCALAPPDATA%\Qwikr\filters\`
 - One-click EasyList + EasyPrivacy download: open `qwikr://shields` and click **Download / Update EasyList & EasyPrivacy**.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ROADMAP.md](docs/ROADMAP.md) for architecture details and the Phase 4 pure-Rust `Servo` backend roadmap.
+See [DESIGN.md](DESIGN.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and [docs/ROADMAP.md](docs/ROADMAP.md) for the UI token system, architecture details, and the Phase 4 pure-Rust `Servo` backend roadmap.
